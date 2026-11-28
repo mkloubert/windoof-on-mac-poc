@@ -1,0 +1,6 @@
+[match]
+exe = "Fallout2.exe"
+
+[settings]
+gfx = "dxvk"
+env = { MY_OWN = "1" }

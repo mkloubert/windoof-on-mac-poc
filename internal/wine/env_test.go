@@ -1,0 +1,118 @@
+// WinDoof
+// Copyright (C) 2026  Marcel Joachim Kloubert
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU Affero General Public License for more details.
+//
+// You should have received a copy of the GNU Affero General Public License
+// along with this program.  If not, see <http://www.gnu.org/licenses/>.
+
+package wine
+
+import (
+	"context"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/mkloubert/windoof-on-mac-poc/internal/runtime"
+)
+
+func testRT() runtime.Runtime {
+	return runtime.Runtime{ID: "r", Dir: "/rt", WineBin: "bin/wine", WineserverBin: "bin/wineserver"}
+}
+
+func has(env []string, entry string) bool { return slices.Contains(env, entry) }
+
+func hasPrefix(env []string, p string) bool {
+	for _, e := range env {
+		if strings.HasPrefix(e, p) {
+			return true
+		}
+	}
+	return false
+}
+
+func TestEnvironOverridesSorted(t *testing.T) {
+	e := Env{Runtime: testRT(), Prefix: "/p", Overrides: map[string]string{"dxgi": "n,b", "d3d11": "n,b"}}
+	if env := e.Environ(nil); !has(env, "WINEDLLOVERRIDES=d3d11=n,b;dxgi=n,b") {
+		t.Fatalf("got %v", env)
+	}
+}
+
+func TestEnvironStripsInherited(t *testing.T) {
+	base := []string{"PATH=/bin", "WINEPREFIX=/old", "DYLD_LIBRARY_PATH=x", "WINEDEBUG=err", "WINESERVER=/s",
+		"VK_DRIVER_FILES=/a", "VK_ICD_FILENAMES=/b", "HOME=/h", "WINEDLLOVERRIDES=foo=n"}
+	e := Env{Runtime: testRT(), Prefix: "/new", Arch: "wow64"}
+	env := e.Environ(base)
+	want := []string{"PATH=/bin", "HOME=/h", "WINEPREFIX=/new", "WINEARCH=wow64", "WINEDEBUG=-all"}
+	for _, w := range want {
+		if !has(env, w) {
+			t.Errorf("missing %s in %v", w, env)
+		}
+	}
+	for _, bad := range []string{"WINEPREFIX=/old", "DYLD_", "WINESERVER", "VK_", "WINEDEBUG=err", "WINEDLLOVERRIDES=foo"} {
+		if hasPrefix(env, bad) {
+			t.Errorf("%s not stripped: %v", bad, env)
+		}
+	}
+	// base order is kept.
+	if env[0] != "PATH=/bin" || env[1] != "HOME=/h" {
+		t.Errorf("order: %v", env)
+	}
+}
+
+func TestEnvironNoArch(t *testing.T) {
+	env := Env{Runtime: testRT(), Prefix: "/p"}.Environ(nil)
+	if hasPrefix(env, "WINEARCH=") {
+		t.Errorf("WINEARCH set: %v", env)
+	}
+}
+
+func TestEnvironDebug(t *testing.T) {
+	if env := (Env{Runtime: testRT(), Prefix: "/p"}).Environ(nil); !has(env, "WINEDEBUG=-all") {
+		t.Errorf("got %v", env)
+	}
+	if env := (Env{Runtime: testRT(), Prefix: "/p", Debug: true}).Environ(nil); hasPrefix(env, "WINEDEBUG=") {
+		t.Errorf("got %v", env)
+	}
+}
+
+func TestEnvironExtra(t *testing.T) {
+	e := Env{Runtime: testRT(), Prefix: "/p", Extra: map[string]string{"ZED": "1", "ALPHA": "2", "WINEDEBUG": "+all"}}
+	env := e.Environ([]string{"ALPHA=old"})
+	if !has(env, "ALPHA=2") || !has(env, "ZED=1") || has(env, "ALPHA=old") {
+		t.Fatalf("got %v", env)
+	}
+	if !has(env, "WINEDEBUG=+all") || has(env, "WINEDEBUG=-all") {
+		t.Fatalf("extra must win: %v", env)
+	}
+	if slices.Index(env, "ALPHA=2") > slices.Index(env, "ZED=1") {
+		t.Errorf("extra not sorted: %v", env)
+	}
+}
+
+func TestCommandAndServer(t *testing.T) {
+	e := Env{Runtime: testRT(), Prefix: "/p"}
+	c := e.Command(context.Background(), "a.exe", "x y")
+	if c.Path != "/rt/bin/wine" || len(c.Args) != 3 || c.Args[2] != "x y" || !has(c.Env, "WINEPREFIX=/p") {
+		t.Fatalf("command: %+v", c)
+	}
+	s := e.Server(context.Background(), "-k")
+	if s.Path != "/rt/bin/wineserver" || s.Args[1] != "-k" || !has(s.Env, "WINEPREFIX=/p") {
+		t.Fatalf("server: %+v", s)
+	}
+}
+
+func TestZPath(t *testing.T) {
+	if got := ZPath("/a/b c/x.reg"); got != `Z:\a\b c\x.reg` {
+		t.Errorf("got %q", got)
+	}
+}

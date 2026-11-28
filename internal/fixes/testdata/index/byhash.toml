@@ -1,0 +1,8 @@
+id = "byhash-fix"
+
+[match]
+sha256 = ["ABCDEF0123"]
+exe = "other.exe"
+
+[settings]
+gfx = "dxvk"

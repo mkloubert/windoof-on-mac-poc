@@ -1,0 +1,11 @@
+revision = 1
+notes = "Fallout 2"
+
+[match]
+exe = "fallout2.exe"
+product = "Fallout 2"
+
+[settings]
+gfx = "wined3d"
+env = { WINEESYNC = "1" }
+dll_overrides = { ddraw = "native,builtin" }

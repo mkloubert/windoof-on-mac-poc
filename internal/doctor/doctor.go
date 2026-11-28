@@ -1,0 +1,234 @@
+// WinDoof
+// Copyright (C) 2026  Marcel Joachim Kloubert
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU Affero General Public License for more details.
+//
+// You should have received a copy of the GNU Affero General Public License
+// along with this program.  If not, see <http://www.gnu.org/licenses/>.
+
+// Package doctor checks the system for what windoof needs.
+package doctor
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+
+	"github.com/mkloubert/windoof-on-mac-poc/internal/component"
+	"github.com/mkloubert/windoof-on-mac-poc/internal/index"
+	"github.com/mkloubert/windoof-on-mac-poc/internal/paths"
+	"github.com/mkloubert/windoof-on-mac-poc/internal/runtime"
+	"github.com/mkloubert/windoof-on-mac-poc/internal/ui"
+)
+
+// Check names, in the order Run returns them.
+const (
+	NameMacOS        = ui.DoctorNameMacOS
+	NameAppleSilicon = ui.DoctorNameAppleSilicon
+	NameRosetta      = ui.DoctorNameRosetta
+	NameRuntimes     = ui.DoctorNameRuntimes
+	NameD3DMetal     = ui.DoctorNameD3DMetal
+	NameQuarantine   = ui.DoctorNameQuarantine
+	NameDisk         = ui.DoctorNameDisk
+)
+
+const (
+	minMacOS     = "26.0"
+	minFreeBytes = 10 << 30
+	d3dmetalName = "d3dmetal"
+)
+
+// System is what doctor asks the operating system. Tests replace it.
+type System interface {
+	MacOSVersion() (string, error)
+	AppleSilicon() bool
+	Rosetta() bool
+	FreeBytes(path string) (uint64, error)
+	HasQuarantine(dir string) bool
+	ClearQuarantine(dir string) error
+}
+
+// Level is the result of one check.
+type Level int
+
+const (
+	OK Level = iota
+	Warn
+	Fail
+)
+
+// Check is the result of one check.
+type Check struct {
+	Name   string
+	Level  Level
+	Detail string
+	Fix    string
+}
+
+// Run runs all checks. ix may be nil.
+func Run(sys System, l paths.Layout, ix *index.Index, rts runtime.Store, comps component.Store) []Check {
+	rtIDs, _ := rts.Installed()
+	return []Check{
+		checkMacOS(sys),
+		checkAppleSilicon(sys),
+		checkRosetta(sys, ix, rts),
+		checkRuntimes(rtIDs),
+		checkD3DMetal(comps),
+		checkQuarantine(sys, l, rtIDs),
+		checkDisk(sys, l),
+	}
+}
+
+func checkMacOS(sys System) Check {
+	c := Check{Name: NameMacOS}
+	v, err := sys.MacOSVersion()
+	switch {
+	case err != nil:
+		c.Level, c.Detail = Fail, ui.DoctorMacOSUnknown(err)
+	case compareVersions(v, minMacOS) < 0:
+		c.Level, c.Detail = Fail, ui.DoctorMacOSTooOld(v)
+	default:
+		c.Detail = ui.DoctorMacOSOK(v)
+	}
+	return c
+}
+
+// compareVersions compares dot-separated numbers segment by segment, so
+// 26.10 is newer than 26.5. A segment that is not a number counts as 0.
+func compareVersions(a, b string) int {
+	as, bs := strings.Split(a, "."), strings.Split(b, ".")
+	for i := 0; i < max(len(as), len(bs)); i++ {
+		x, y := segment(as, i), segment(bs, i)
+		if x != y {
+			if x < y {
+				return -1
+			}
+			return 1
+		}
+	}
+	return 0
+}
+
+func segment(parts []string, i int) int {
+	if i >= len(parts) {
+		return 0
+	}
+	n, _ := strconv.Atoi(strings.TrimSpace(parts[i]))
+	return n
+}
+
+func checkAppleSilicon(sys System) Check {
+	if sys.AppleSilicon() {
+		return Check{Name: NameAppleSilicon, Detail: ui.DoctorAppleSiliconOK}
+	}
+	return Check{Name: NameAppleSilicon, Level: Fail, Detail: ui.DoctorAppleSiliconFail}
+}
+
+// defaultRuntimeNeedsRosetta looks at the runtime a new prefix would use.
+func defaultRuntimeNeedsRosetta(ix *index.Index, rts runtime.Store) bool {
+	if ix == nil {
+		return false
+	}
+	id := rts.Global.DefaultRuntime
+	if id != "" {
+		if m, ok := ix.Runtime(id); ok {
+			return m.Caps.RequiresRosetta
+		}
+		if r, err := rts.Load(id); err == nil {
+			return r.Caps.RequiresRosetta
+		}
+		return false
+	}
+	m, ok := ix.DefaultRuntime()
+	return ok && m.Caps.RequiresRosetta
+}
+
+func checkRosetta(sys System, ix *index.Index, rts runtime.Store) Check {
+	c := Check{Name: NameRosetta}
+	switch {
+	case !defaultRuntimeNeedsRosetta(ix, rts):
+		c.Detail = ui.DoctorRosettaNotNeeded
+	case sys.Rosetta():
+		c.Detail = ui.DoctorRosettaOK
+	default:
+		c.Level, c.Detail, c.Fix = Fail, ui.DoctorRosettaFail, ui.DoctorRosettaFix
+	}
+	return c
+}
+
+func checkRuntimes(ids []string) Check {
+	if len(ids) == 0 {
+		return Check{Name: NameRuntimes, Level: Warn, Detail: ui.DoctorRuntimesNone}
+	}
+	return Check{Name: NameRuntimes, Detail: ui.DoctorRuntimesOK(ids)}
+}
+
+func checkD3DMetal(comps component.Store) Check {
+	if comps.Available(d3dmetalName, "") {
+		return Check{Name: NameD3DMetal, Detail: ui.DoctorD3DMetalOK}
+	}
+	return Check{Name: NameD3DMetal, Level: Warn, Detail: ui.DoctorD3DMetalWarn, Fix: ui.DoctorD3DMetalFix}
+}
+
+// installedDirs lists the directories of all installed runtimes and components.
+func installedDirs(l paths.Layout, rtIDs []string) []string {
+	var dirs []string
+	for _, id := range rtIDs {
+		dirs = append(dirs, l.Runtime(id))
+	}
+	compRoot := filepath.Dir(filepath.Dir(l.Component("x", "y")))
+	names, _ := os.ReadDir(compRoot)
+	for _, n := range names {
+		if !n.IsDir() {
+			continue
+		}
+		vers, _ := os.ReadDir(filepath.Join(compRoot, n.Name()))
+		for _, v := range vers {
+			if v.IsDir() {
+				dirs = append(dirs, filepath.Join(compRoot, n.Name(), v.Name()))
+			}
+		}
+	}
+	return dirs
+}
+
+func checkQuarantine(sys System, l paths.Layout, rtIDs []string) Check {
+	c := Check{Name: NameQuarantine, Detail: ui.DoctorQuarantineNone}
+	cleared := 0
+	for _, dir := range installedDirs(l, rtIDs) {
+		if !sys.HasQuarantine(dir) {
+			continue
+		}
+		if err := sys.ClearQuarantine(dir); err != nil {
+			c.Level, c.Detail = Warn, ui.DoctorQuarantineFailed(dir, err)
+			return c
+		}
+		cleared++
+	}
+	if cleared > 0 {
+		c.Detail = ui.DoctorQuarantineCleared(cleared)
+	}
+	return c
+}
+
+func checkDisk(sys System, l paths.Layout) Check {
+	free, err := sys.FreeBytes(l.Root)
+	if err != nil {
+		return Check{Name: NameDisk, Level: Warn, Detail: ui.DoctorDiskUnknown(err)}
+	}
+	text := fmt.Sprintf("%.1f GiB", float64(free)/(1<<30))
+	if free < minFreeBytes {
+		return Check{Name: NameDisk, Level: Warn, Detail: ui.DoctorDiskLow(text)}
+	}
+	return Check{Name: NameDisk, Detail: ui.DoctorDiskOK(text)}
+}

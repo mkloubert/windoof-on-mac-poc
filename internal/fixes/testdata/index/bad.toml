@@ -1,0 +1,5 @@
+[match]
+exe = "evil.exe"
+
+[settings]
+env = { DYLD_INSERT_LIBRARIES = "/tmp/x.dylib" }

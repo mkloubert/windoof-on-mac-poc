@@ -1,0 +1,71 @@
+version = 1
+
+[[runtime]]
+id = "gcenx-wine-crossover-test"
+url = "https://example.invalid/wine.tar.xz"
+sha256 = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+root = "Wine Crossover.app/Contents/Resources/wine"
+wine_bin = "bin/wine"
+wineserver_bin = "bin/wineserver"
+arch = "x86_64"
+default = true
+[runtime.capabilities]
+wine_base = "10.0"
+wow64_new = true
+backends = ["dxvk", "dxmt", "wined3d"]
+dxmt_versions = ["0.80"]
+requires_rosetta = true
+min_macos = "26.0"
+
+[[component]]
+name = "dxmt"
+version = "0.80"
+source = "url"
+url = "https://example.invalid/dxmt.tar.gz"
+sha256 = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+root = "dxmt"
+default = true
+prefix_dlls = { x86_64 = ["x86_64-windows/d3d11.dll"], i386 = ["i386-windows/d3d11.dll"] }
+runtime_files = [{ from = "x86_64-unix/winemetal.so", to = "lib/wine/x86_64-unix/winemetal.so" }]
+overrides = ["d3d11", "dxgi"]
+
+[[component]]
+name = "dxvk"
+version = "2.5"
+source = "url"
+url = "https://example.invalid/dxvk.tar.gz"
+sha256 = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+root = "dxvk-2.5"
+default = true
+overrides = ["d3d11", "d3d10core", "dxgi"]
+
+[[component]]
+name = "kosmickrisp"
+version = "1.0"
+source = "url"
+url = "https://example.invalid/kk.tar.gz"
+sha256 = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+root = "kk"
+default = true
+env = { VK_DRIVER_FILES = "{dir}/share/vulkan/icd.d/kosmickrisp_icd.json", DYLD_FALLBACK_LIBRARY_PATH = "{dir}/lib" }
+
+[[component]]
+name = "d3dmetal"
+version = "gptk"
+source = "user-gptk"
+root = "redist/lib"
+default = true
+
+[[dep]]
+verb = "vcrun2022"
+url = "https://example.invalid/vc_x64.exe"
+sha256 = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+kind = "exe"
+args = ["/quiet"]
+
+[[dep]]
+verb = "vcrun2022"
+url = "https://example.invalid/vc_x86.exe"
+sha256 = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+kind = "exe"
+args = ["/quiet"]

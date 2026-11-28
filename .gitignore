@@ -1,0 +1,5 @@
+/windoof
+/dist
+
+# Never commit private signing keys
+*.key
