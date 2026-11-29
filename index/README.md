@@ -49,6 +49,27 @@ Several entries with the same `verb` run in order. Each one downloads `url`
   `{dir}` becomes the unpack folder (a Windows path), then `run` (relative to
   that folder) runs with `args`. Example: verb `d3dx9`.
 
+## Files from the runtime (`prefix_from_runtime`)
+
+A `[[component]]` can copy files of the Wine runtime into the prefix. This
+is for proxy DLLs that must call Wine's own DLL under another name:
+
+```toml
+prefix_from_runtime = [ { from = "lib/wine/x86_64-windows/winmm.dll", to = "x86_64/winmm_orig.dll" } ]
+```
+
+- `from` is relative to the base runtime folder (not the overlay). No `..`,
+  no absolute path, no backslash.
+- `to` is `x86_64/<name>.dll` (goes to `system32`) or `i386/<name>.dll`
+  (goes to `syswow64`). The name must not be a `prefix_dlls` name of the same
+  component for the same arch.
+- The copy is made on every run, so it follows the runtime. A missing `from`
+  file stops the run with an error.
+- When a run does not use the component, each copy is removed, but only if
+  it is still byte-identical to the runtime file.
+- Profile filters (`prefix_dlls` in a `[[profile]]`) do not apply to these
+  files: they are always copied while the component is used.
+
 ## Graphics profiles (`[[profile]]`)
 
 A profile is a named set of graphics components that are used together,

@@ -533,8 +533,10 @@ func installComponents(ctx context.Context, d Deps, st *prefix.State, rt runtime
 	for _, c := range comps {
 		// nil lists (no profile, or no filter) mean all DLLs and overrides.
 		f := filters[c.Manifest.Name]
-		// On every run: DXMT and DXVK write the same DLL names.
-		if _, err := component.InstallPrefixDLLs(prefixDir, c, f.PrefixDLLs); err != nil {
+		// On every run: DXMT and DXVK write the same DLL names. The
+		// prefix_from_runtime files come from the base runtime rt.Dir,
+		// the same folder RestorePrefixDLLs compares against.
+		if _, err := component.InstallPrefixDLLs(prefixDir, rt.Dir, c, f.PrefixDLLs); err != nil {
 			return runtime.Runtime{}, nil, nil, err
 		}
 		for _, dll := range c.Manifest.Overrides {

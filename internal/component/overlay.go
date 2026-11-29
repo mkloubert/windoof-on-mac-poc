@@ -28,6 +28,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/mkloubert/windoof-on-mac-poc/internal/index"
 	"github.com/mkloubert/windoof-on-mac-poc/internal/paths"
 	wdruntime "github.com/mkloubert/windoof-on-mac-poc/internal/runtime"
 	"github.com/mkloubert/windoof-on-mac-poc/internal/ui"
@@ -206,9 +207,11 @@ func copyTree(src, dst string) error {
 // InstallPrefixDLLs copies the prefix DLLs of c into the prefix: x86_64 files
 // go to system32 and i386 files to syswow64. A file is written only if its
 // content differs. only, when not nil, limits the files to these base names
-// (for example "d3d9.dll", case does not matter); nil means all files. It
-// returns all target paths.
-func InstallPrefixDLLs(prefixDir string, c Installed, only []string) ([]string, error) {
+// (for example "d3d9.dll", case does not matter); nil means all files. Then
+// it copies the prefix_from_runtime files of c from runtimeDir (the base
+// runtime, not the overlay); only does not apply to them. It returns all
+// target paths.
+func InstallPrefixDLLs(prefixDir, runtimeDir string, c Installed, only []string) ([]string, error) {
 	targets := map[string]string{
 		"x86_64": filepath.Join(prefixDir, "drive_c", "windows", "system32"),
 		"i386":   filepath.Join(prefixDir, "drive_c", "windows", "syswow64"),
@@ -232,7 +235,34 @@ func InstallPrefixDLLs(prefixDir string, c Installed, only []string) ([]string, 
 			out = append(out, dst)
 		}
 	}
+	for _, fm := range c.Manifest.PrefixFromRuntime {
+		src, dst, err := fromRuntimePaths(prefixDir, runtimeDir, fm)
+		if err != nil {
+			return out, err
+		}
+		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+			return out, err
+		}
+		if err := syncFile(src, dst); err != nil {
+			return out, err
+		}
+		out = append(out, dst)
+	}
 	return out, nil
+}
+
+// fromRuntimePaths checks one prefix_from_runtime entry and returns the
+// runtime file and its target in the prefix. To is "<arch>/<name>".
+func fromRuntimePaths(prefixDir, runtimeDir string, fm index.FileMap) (string, string, error) {
+	if err := safeRel(fm.From); err != nil || strings.Contains(fm.From, `\`) {
+		return "", "", ui.ErrComponentPath(fm.From)
+	}
+	arch, name, ok := strings.Cut(fm.To, "/")
+	dirs, known := prefixArchDirs[arch]
+	if !ok || !known || name == "" || name == "." || name == ".." || strings.ContainsAny(name, `/\`) {
+		return "", "", ui.ErrComponentPath(fm.To)
+	}
+	return filepath.Join(runtimeDir, filepath.FromSlash(fm.From)), filepath.Join(prefixDir, dirs.prefix, name), nil
 }
 
 // prefixArchDirs maps a PE arch to its prefix folder and to the runtime
@@ -247,6 +277,8 @@ var prefixArchDirs = map[string]struct{ prefix, builtin string }{
 // by the runtime's builtin DLL of the same name (from runtimeDir), or removed
 // when the runtime has none, so that Wine uses its builtin again. Files that
 // differ from c's file (for example ones the user put there) are left alone.
+// Each prefix_from_runtime file of c is removed if it is still byte-for-byte
+// the file of runtimeDir; other files are never removed.
 // It returns the paths it changed.
 func RestorePrefixDLLs(prefixDir, runtimeDir string, c Installed) ([]string, error) {
 	return RestorePrefixDLLsOnly(prefixDir, runtimeDir, c, nil)
@@ -254,7 +286,8 @@ func RestorePrefixDLLs(prefixDir, runtimeDir string, c Installed) ([]string, err
 
 // RestorePrefixDLLsOnly is RestorePrefixDLLs for some files only: only, when
 // not nil, limits them to these base names (case does not matter), like in
-// InstallPrefixDLLs. nil means all files.
+// InstallPrefixDLLs. nil means all files. The prefix_from_runtime files are
+// only undone when only is nil, because profile filters do not apply to them.
 func RestorePrefixDLLsOnly(prefixDir, runtimeDir string, c Installed, only []string) ([]string, error) {
 	var out []string
 	for _, arch := range []string{"x86_64", "i386"} {
@@ -286,6 +319,28 @@ func RestorePrefixDLLsOnly(prefixDir, runtimeDir string, c Installed, only []str
 			}
 			out = append(out, dst)
 		}
+	}
+	if only != nil {
+		// Profile filters do not apply to prefix_from_runtime.
+		return out, nil
+	}
+	for _, fm := range c.Manifest.PrefixFromRuntime {
+		src, dst, err := fromRuntimePaths(prefixDir, runtimeDir, fm)
+		if err != nil {
+			return out, err
+		}
+		have, err := fileHash(dst)
+		if err != nil {
+			continue // not there (or not readable): nothing to undo
+		}
+		ours, err := fileHash(src)
+		if err != nil || have != ours {
+			continue // not our copy: leave it alone
+		}
+		if err := os.Remove(dst); err != nil {
+			return out, err
+		}
+		out = append(out, dst)
 	}
 	return out, nil
 }

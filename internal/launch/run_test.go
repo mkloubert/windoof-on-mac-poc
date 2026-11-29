@@ -909,7 +909,7 @@ func TestRunSteamRestoresNonMembers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := component.InstallPrefixDLLs(f.d.Layout.Prefix("steam"), c, nil); err != nil {
+	if _, err := component.InstallPrefixDLLs(f.d.Layout.Prefix("steam"), "", c, nil); err != nil {
 		t.Fatal(err)
 	}
 	st, err := f.d.Prefixes.Load("steam")
@@ -993,5 +993,60 @@ func TestRunSteamKeepsWindowsVersion(t *testing.T) {
 	}
 	if n := strings.Count(f.out.String(), ui.MsgRunSteamWindowsVersion); n != 1 {
 		t.Errorf("%d warnings in %q", n, f.out.String())
+	}
+}
+
+// A profile member with prefix_from_runtime gets the runtime file copied
+// into the prefix on every run, and undone when the member is not used.
+func TestRunSteamProfileFromRuntime(t *testing.T) {
+	f := newFixture(t)
+	files := map[string]string{"steam-webhelper/x86_64-windows/winmm.dll": "proxy"}
+	data := tarGz(t, files)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write(data) }))
+	t.Cleanup(srv.Close)
+	sum := sha256.Sum256(data)
+	f.d.Index.Components = append(f.d.Index.Components, index.ComponentManifest{
+		Name: "steam-webhelper", Version: "whfix-1", URL: srv.URL + "/wh.tar.xz", SHA256: hex.EncodeToString(sum[:]),
+		Root: "steam-webhelper", Source: "url", Default: true,
+		PrefixDLLs:        map[string][]string{"x86_64": {"x86_64-windows/winmm.dll"}},
+		PrefixFromRuntime: []index.FileMap{{From: "lib/wine/x86_64-windows/winmm.dll", To: "x86_64/winmm_orig.dll"}},
+	})
+	rtDir := strings.TrimPrefix(f.spec, "path:")
+	builtin := filepath.Join(rtDir, "lib", "wine", "x86_64-windows", "winmm.dll")
+	mustWrite(t, builtin, "builtin-winmm")
+	p := index.ProfileManifest{Name: "steam", Components: []string{"dxmt", "dxvk", "kosmickrisp", "steam-webhelper"},
+		// A filter does not apply to prefix_from_runtime.
+		Filters: map[string]index.ProfileFilter{"steam-webhelper": {PrefixDLLs: []string{"winmm.dll"}}}}
+	f.newSteamPrefix(p, true)
+	f.mustRun(launch.Request{Target: f.game, PrefixName: "steam"})
+	sys32 := f.sys32("steam")
+	if got := readFile(filepath.Join(sys32, "winmm.dll")); got != "proxy" {
+		t.Errorf("winmm.dll: %q", got)
+	}
+	if got := readFile(filepath.Join(sys32, "winmm_orig.dll")); got != "builtin-winmm" {
+		t.Errorf("winmm_orig.dll: %q", got)
+	}
+	// A new runtime file is copied on the next run.
+	mustWrite(t, builtin, "builtin-winmm-2")
+	f.mustRun(launch.Request{Target: f.game, PrefixName: "steam"})
+	if got := readFile(filepath.Join(sys32, "winmm_orig.dll")); got != "builtin-winmm-2" {
+		t.Errorf("updated winmm_orig.dll: %q", got)
+	}
+	// Without the member, the copy is removed again.
+	st, err := f.d.Prefixes.Load("steam")
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.ProfileComponents = []string{"dxmt", "dxvk", "kosmickrisp"}
+	delete(st.ProfileFilters, "steam-webhelper")
+	if err := f.d.Prefixes.Save(st); err != nil {
+		t.Fatal(err)
+	}
+	f.mustRun(launch.Request{Target: f.game, PrefixName: "steam"})
+	if _, err := os.Stat(filepath.Join(sys32, "winmm_orig.dll")); !os.IsNotExist(err) {
+		t.Errorf("winmm_orig.dll still there: %v", err)
+	}
+	if got := readFile(filepath.Join(sys32, "winmm.dll")); got != "builtin-winmm-2" {
+		t.Errorf("winmm.dll after restore: %q", got)
 	}
 }

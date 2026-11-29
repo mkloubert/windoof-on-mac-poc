@@ -446,7 +446,7 @@ func newSteamFixture(t *testing.T) *fixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := component.InstallPrefixDLLs(f.d.Layout.Prefix(f.name), c, nil); err != nil {
+	if _, err := component.InstallPrefixDLLs(f.d.Layout.Prefix(f.name), "", c, nil); err != nil {
 		t.Fatal(err)
 	}
 	st.Components = map[string]string{"dxvk": "3.2"}

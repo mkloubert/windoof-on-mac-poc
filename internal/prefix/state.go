@@ -195,3 +195,24 @@ func (s *State) PinProfile(p index.ProfileManifest) {
 		s.ProfileFilters[c] = index.ProfileFilter{PrefixDLLs: slices.Clone(f.PrefixDLLs), Overrides: slices.Clone(f.Overrides)}
 	}
 }
+
+// MissingProfileComponents returns the components of the index profile that
+// this prefix pinned under the same name, but does not have. It is empty
+// when the prefix has no profile, the index is nil or does not know the
+// profile.
+func (s State) MissingProfileComponents(idx *index.Index) []string {
+	if s.Profile == "" || idx == nil {
+		return nil
+	}
+	p, ok := idx.Profile(s.Profile)
+	if !ok {
+		return nil
+	}
+	var missing []string
+	for _, c := range p.Components {
+		if !slices.Contains(s.ProfileComponents, c) {
+			missing = append(missing, c)
+		}
+	}
+	return missing
+}

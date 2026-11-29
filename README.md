@@ -151,7 +151,11 @@ Do not put a `windoof.toml` into a game folder: Steam may remove it when it chec
 - `windoof upgrade steam` keeps the usual backup (state and registry files). It also takes the `steam` profile again from the index. Game folders and saves are not copied. Steam Cloud keeps your cloud saves.
 - `windoof upgrade steam --fixes` is refused. Use `windoof steam sync`.
 - `windoof rm steam` deletes Steam with **all** installed Steam games and their local saves. It asks first (or use `-y`). It also removes `~/Applications/Steam (windoof).app`, but only if windoof created it.
-- `windoof doctor` shows whether Steam is set up. Steam is optional: without a Steam prefix the check is OK. It warns only about a Steam setup that is broken or not complete.
+- `windoof doctor` shows whether Steam is set up. Steam is optional: without a Steam prefix the check is OK. It warns only about a Steam setup that is broken or not complete, or whose graphics profile is older than the index (see below).
+
+### The black Steam window
+
+Steam's browser part (`steamwebhelper.exe`) used to show a black window. windoof fixes this with a small DLL (`steam-webhelper`, a `winmm.dll` proxy). It is used only for Steam's browser process and only adds the flag `--in-process-gpu` there. Steam's own files are not changed. A `steam` prefix made before this fix does not get the DLL by itself, because prefixes are frozen. `windoof steam open` and `windoof steam run` then print a hint, and `windoof doctor` warns. Run `windoof upgrade steam` once to add it.
 
 ## Configuration
 

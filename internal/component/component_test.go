@@ -28,6 +28,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -305,7 +306,7 @@ func dxvk(t *testing.T, a, b string) component.Installed {
 func TestInstallPrefixDLLsIdempotent(t *testing.T) {
 	prefix := t.TempDir()
 	c := dxvk(t, "64", "32")
-	got, err := component.InstallPrefixDLLs(prefix, c, nil)
+	got, err := component.InstallPrefixDLLs(prefix, "", c, nil)
 	if err != nil || len(got) != 2 {
 		t.Fatalf("got %v %v", got, err)
 	}
@@ -318,14 +319,14 @@ func TestInstallPrefixDLLsIdempotent(t *testing.T) {
 	}
 	old := time.Now().Add(-time.Hour)
 	os.Chtimes(sys32, old, old)
-	if _, err := component.InstallPrefixDLLs(prefix, c, nil); err != nil {
+	if _, err := component.InstallPrefixDLLs(prefix, "", c, nil); err != nil {
 		t.Fatal(err)
 	}
 	if st, _ := os.Stat(sys32); st.ModTime().Sub(old).Abs() > time.Second {
 		t.Fatal("unchanged file was rewritten")
 	}
 	c2 := dxvk(t, "64-new", "32")
-	if _, err := component.InstallPrefixDLLs(prefix, c2, nil); err != nil {
+	if _, err := component.InstallPrefixDLLs(prefix, "", c2, nil); err != nil {
 		t.Fatal(err)
 	}
 	if b, _ := os.ReadFile(sys32); string(b) != "64-new" {
@@ -336,7 +337,7 @@ func TestInstallPrefixDLLsIdempotent(t *testing.T) {
 func TestInstallPrefixDLLsRejectsBadPath(t *testing.T) {
 	c := dxvk(t, "a", "b")
 	c.Manifest.PrefixDLLs = map[string][]string{"x86_64": {"../evil.dll"}}
-	if _, err := component.InstallPrefixDLLs(t.TempDir(), c, nil); err == nil {
+	if _, err := component.InstallPrefixDLLs(t.TempDir(), "", c, nil); err == nil {
 		t.Fatal("expected error")
 	}
 }
@@ -461,7 +462,7 @@ func TestInstallPrefixDLLsOnly(t *testing.T) {
 		},
 	}}
 	prefix := t.TempDir()
-	got, err := component.InstallPrefixDLLs(prefix, c, []string{"D3D9.dll"})
+	got, err := component.InstallPrefixDLLs(prefix, "", c, []string{"D3D9.dll"})
 	if err != nil || len(got) != 2 {
 		t.Fatalf("got %v %v", got, err)
 	}
@@ -478,11 +479,11 @@ func TestInstallPrefixDLLsOnly(t *testing.T) {
 		}
 	}
 	// An empty, non-nil list installs nothing.
-	if got, err := component.InstallPrefixDLLs(t.TempDir(), c, []string{}); err != nil || len(got) != 0 {
+	if got, err := component.InstallPrefixDLLs(t.TempDir(), "", c, []string{}); err != nil || len(got) != 0 {
 		t.Fatalf("empty: %v %v", got, err)
 	}
 	// nil installs all.
-	if got, err := component.InstallPrefixDLLs(t.TempDir(), c, nil); err != nil || len(got) != 5 {
+	if got, err := component.InstallPrefixDLLs(t.TempDir(), "", c, nil); err != nil || len(got) != 5 {
 		t.Fatalf("nil: %v %v", got, err)
 	}
 }
@@ -516,7 +517,7 @@ func TestRestorePrefixDLLsOnly(t *testing.T) {
 		PrefixDLLs: map[string][]string{"x86_64": {"x64/d3d9.dll", "x64/d3d11.dll"}},
 	}}
 	prefix := t.TempDir()
-	if _, err := component.InstallPrefixDLLs(prefix, c, nil); err != nil {
+	if _, err := component.InstallPrefixDLLs(prefix, "", c, nil); err != nil {
 		t.Fatal(err)
 	}
 	rt := t.TempDir()
@@ -535,5 +536,127 @@ func TestRestorePrefixDLLsOnly(t *testing.T) {
 	// An empty, non-nil list restores nothing.
 	if got, err := component.RestorePrefixDLLsOnly(prefix, rt, c, []string{}); err != nil || len(got) != 0 {
 		t.Fatalf("empty: %v %v", got, err)
+	}
+}
+
+// winmmComp is a component with one prefix DLL and one file that comes from
+// the runtime, like the steam-webhelper proxy.
+func winmmComp(t *testing.T) component.Installed {
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, "x86_64-windows", "winmm.dll"), "proxy")
+	return component.Installed{Dir: dir, Manifest: index.ComponentManifest{
+		Name: "steam-webhelper", Version: "whfix-1",
+		PrefixDLLs: map[string][]string{"x86_64": {"x86_64-windows/winmm.dll"}},
+		PrefixFromRuntime: []index.FileMap{
+			{From: "lib/wine/x86_64-windows/winmm.dll", To: "x86_64/winmm_orig.dll"},
+			{From: "lib/wine/i386-windows/winmm.dll", To: "i386/winmm_orig.dll"},
+		},
+	}}
+}
+
+func TestInstallPrefixFromRuntime(t *testing.T) {
+	rt := t.TempDir()
+	rt64 := filepath.Join(rt, "lib", "wine", "x86_64-windows", "winmm.dll")
+	write(t, rt64, "builtin-1")
+	write(t, filepath.Join(rt, "lib", "wine", "i386-windows", "winmm.dll"), "builtin-32")
+	c := winmmComp(t)
+	prefix := t.TempDir()
+	sys32 := filepath.Join(prefix, "drive_c", "windows", "system32")
+	wow := filepath.Join(prefix, "drive_c", "windows", "syswow64")
+	// A profile filter does not apply to prefix_from_runtime.
+	got, err := component.InstallPrefixDLLs(prefix, rt, c, []string{})
+	if err != nil || !slices.Equal(got, []string{filepath.Join(sys32, "winmm_orig.dll"), filepath.Join(wow, "winmm_orig.dll")}) {
+		t.Fatalf("got %v %v", got, err)
+	}
+	if _, err := os.Stat(filepath.Join(sys32, "winmm.dll")); err == nil {
+		t.Error("filtered prefix DLL was installed")
+	}
+	got, err = component.InstallPrefixDLLs(prefix, rt, c, nil)
+	if err != nil || len(got) != 3 {
+		t.Fatalf("got %v %v", got, err)
+	}
+	for p, want := range map[string]string{
+		filepath.Join(sys32, "winmm.dll"):      "proxy",
+		filepath.Join(sys32, "winmm_orig.dll"): "builtin-1",
+		filepath.Join(wow, "winmm_orig.dll"):   "builtin-32",
+	} {
+		if b, err := os.ReadFile(p); err != nil || string(b) != want {
+			t.Errorf("%s: %q %v", p, b, err)
+		}
+	}
+	// A new runtime file is copied again on the next run.
+	write(t, rt64, "builtin-2")
+	if _, err := component.InstallPrefixDLLs(prefix, rt, c, nil); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(sys32, "winmm_orig.dll")); string(b) != "builtin-2" {
+		t.Errorf("not updated: %q", b)
+	}
+	if _, err := os.Stat(filepath.Join(sys32, "winmm_orig.dll.windoof-tmp")); err == nil {
+		t.Error("temp file left behind")
+	}
+	// A missing runtime file is an error.
+	os.Remove(rt64)
+	if _, err := component.InstallPrefixDLLs(t.TempDir(), rt, c, nil); err == nil {
+		t.Error("expected error for missing runtime file")
+	}
+}
+
+func TestInstallPrefixFromRuntimeRejectsBadPath(t *testing.T) {
+	rt := t.TempDir()
+	write(t, filepath.Join(rt, "winmm.dll"), "x")
+	for _, fm := range []index.FileMap{
+		{From: "../winmm.dll", To: "x86_64/winmm_orig.dll"},
+		{From: "winmm.dll", To: "x86_64/../../evil.dll"},
+		{From: "winmm.dll", To: "arm64/winmm_orig.dll"},
+		{From: "winmm.dll", To: "winmm_orig.dll"},
+	} {
+		c := winmmComp(t)
+		c.Manifest.PrefixFromRuntime = []index.FileMap{fm}
+		if _, err := component.InstallPrefixDLLs(t.TempDir(), rt, c, nil); err == nil {
+			t.Errorf("expected error for %+v", fm)
+		}
+	}
+}
+
+func TestRestorePrefixFromRuntime(t *testing.T) {
+	rt := t.TempDir()
+	write(t, filepath.Join(rt, "lib", "wine", "x86_64-windows", "winmm.dll"), "builtin-64")
+	write(t, filepath.Join(rt, "lib", "wine", "i386-windows", "winmm.dll"), "builtin-32")
+	c := winmmComp(t)
+	prefix := t.TempDir()
+	if _, err := component.InstallPrefixDLLs(prefix, rt, c, nil); err != nil {
+		t.Fatal(err)
+	}
+	sys32 := filepath.Join(prefix, "drive_c", "windows", "system32")
+	wow := filepath.Join(prefix, "drive_c", "windows", "syswow64")
+	// The user changed the 32-bit copy: it must stay.
+	write(t, filepath.Join(wow, "winmm_orig.dll"), "user")
+	// A filtered restore (upgrade) does not touch prefix_from_runtime.
+	if _, err := component.RestorePrefixDLLsOnly(prefix, rt, c, []string{"winmm.dll"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(sys32, "winmm_orig.dll")); err != nil {
+		t.Fatal("filtered restore removed winmm_orig.dll")
+	}
+	if b, _ := os.ReadFile(filepath.Join(sys32, "winmm.dll")); string(b) != "builtin-64" {
+		t.Errorf("winmm.dll %q", b)
+	}
+	got, err := component.RestorePrefixDLLs(prefix, rt, c)
+	if err != nil || !slices.Contains(got, filepath.Join(sys32, "winmm_orig.dll")) {
+		t.Fatalf("got %v %v", got, err)
+	}
+	if _, err := os.Stat(filepath.Join(sys32, "winmm_orig.dll")); err == nil {
+		t.Error("identical winmm_orig.dll was kept")
+	}
+	if b, _ := os.ReadFile(filepath.Join(wow, "winmm_orig.dll")); string(b) != "user" {
+		t.Errorf("changed file was touched: %q", b)
+	}
+	if b, _ := os.ReadFile(filepath.Join(sys32, "winmm.dll")); string(b) != "builtin-64" {
+		t.Errorf("winmm.dll %q", b)
+	}
+	// Nothing left to do: no error, no change.
+	if got, err := component.RestorePrefixDLLs(prefix, rt, c); err != nil || len(got) != 0 {
+		t.Fatalf("second: %v %v", got, err)
 	}
 }

@@ -62,6 +62,7 @@ func newDoctor() *cobra.Command {
 				Prefix: steamapp.PrefixName,
 				Exe:    steamExePath(launch.Deps{Layout: e.Layout}),
 				App:    app,
+				Index:  e.Index,
 			}))
 			for _, c := range checks {
 				fmt.Fprintf(cmd.OutOrStdout(), "%s %s: %s\n", levelSymbols[c.Level], c.Name, c.Detail)

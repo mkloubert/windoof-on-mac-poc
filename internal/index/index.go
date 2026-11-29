@@ -71,8 +71,13 @@ type ComponentManifest struct {
 	Default                          bool
 	PrefixDLLs                       map[string][]string `toml:"prefix_dlls"`
 	RuntimeFiles                     []FileMap           `toml:"runtime_files"`
-	Env                              map[string]string
-	Overrides                        []string
+	// PrefixFromRuntime copies files of the base runtime into the prefix
+	// on every run. From is relative to the runtime folder. To is
+	// "x86_64/<name>.dll" (system32) or "i386/<name>.dll" (syswow64).
+	// Profile filters do not apply to these files.
+	PrefixFromRuntime []FileMap `toml:"prefix_from_runtime"`
+	Env               map[string]string
+	Overrides         []string
 }
 
 // DepManifest describes one download of a dependency verb.
@@ -211,6 +216,34 @@ func checkComponent(c ComponentManifest) error {
 	for _, p := range paths {
 		if err := checkRel(what, p); err != nil {
 			return err
+		}
+	}
+	for _, fm := range c.PrefixFromRuntime {
+		if err := checkFromRuntime(what, c, fm); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// checkFromRuntime checks one prefix_from_runtime entry of c: From is a
+// plain relative path with "/" only, To is "<arch>/<name>.dll", and the
+// base name of To is not also a prefix DLL of c for the same arch.
+func checkFromRuntime(what string, c ComponentManifest, fm FileMap) error {
+	if fm.From == "" || strings.Contains(fm.From, `\`) {
+		return ui.ErrIndexPath(what, fm.From)
+	}
+	if err := checkRel(what, fm.From); err != nil {
+		return err
+	}
+	arch, name, ok := strings.Cut(fm.To, "/")
+	if !ok || (arch != "x86_64" && arch != "i386") || !nameRe.MatchString(name) ||
+		len(name) <= len(".dll") || !strings.EqualFold(filepath.Ext(name), ".dll") {
+		return ui.ErrIndexFromRuntimeTo(what, fm.To)
+	}
+	for _, rel := range c.PrefixDLLs[arch] {
+		if strings.EqualFold(filepath.Base(rel), name) {
+			return ui.ErrIndexFromRuntimeClash(what, fm.To)
 		}
 	}
 	return nil

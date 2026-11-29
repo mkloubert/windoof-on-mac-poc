@@ -383,3 +383,42 @@ func TestDoctorSteamBroken(t *testing.T) {
 		t.Errorf("broken: %+v", got)
 	}
 }
+
+func TestDoctorSteamOutdatedProfile(t *testing.T) {
+	e := newEnv(t, false)
+	dir := e.layout.Prefix("steam")
+	app := filepath.Join(t.TempDir(), "Steam (windoof).app")
+	if err := os.MkdirAll(app, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	exe := filepath.Join(dir, "steam.exe")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(exe, []byte("MZ"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m := prefix.Manager{Layout: e.layout}
+	if err := m.Save(prefix.State{Name: "steam", Kind: prefix.KindSteam, Profile: "steam", ProfileComponents: []string{"dxmt", "dxvk"}}); err != nil {
+		t.Fatal(err)
+	}
+	ix := &index.Index{Profiles: []index.ProfileManifest{{Name: "steam", Components: []string{"dxmt", "dxvk", "steam-webhelper"}}}}
+	sp := doctor.SteamPaths{Prefix: "steam", Exe: exe, App: app, Index: ix}
+	got := doctor.CheckSteam(e.layout, sp)
+	if got.Level != doctor.Warn || got.Detail != ui.DoctorSteamOutdated([]string{"steam-webhelper"}) || got.Fix != ui.DoctorSteamOutdatedFix {
+		t.Errorf("outdated: %+v", got)
+	}
+	if !strings.Contains(got.Fix, "windoof upgrade steam") {
+		t.Errorf("fix %q", got.Fix)
+	}
+	// Current profile, or no index: OK.
+	ix.Profiles[0].Components = []string{"dxmt", "dxvk"}
+	if got := doctor.CheckSteam(e.layout, sp); got.Level != doctor.OK {
+		t.Errorf("current: %+v", got)
+	}
+	ix.Profiles[0].Components = append(ix.Profiles[0].Components, "steam-webhelper")
+	sp.Index = nil
+	if got := doctor.CheckSteam(e.layout, sp); got.Level != doctor.OK {
+		t.Errorf("no index: %+v", got)
+	}
+}

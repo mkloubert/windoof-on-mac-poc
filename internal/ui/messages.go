@@ -138,6 +138,12 @@ func ErrIndexName(what, v string) error {
 func ErrIndexPath(what, p string) error {
 	return fmt.Errorf("%s: path %q must be relative and must not contain \"..\"", what, p)
 }
+func ErrIndexFromRuntimeTo(what, to string) error {
+	return fmt.Errorf("%s: prefix_from_runtime target %q must be \"x86_64/<name>.dll\" or \"i386/<name>.dll\"", what, to)
+}
+func ErrIndexFromRuntimeClash(what, to string) error {
+	return fmt.Errorf("%s: prefix_from_runtime target %q has the same name as a prefix DLL of this component", what, to)
+}
 func IndexWhatRuntime(id string) string { return "runtime " + id }
 func IndexWhatComponent(name, ver string) string {
 	return "component " + name + " " + ver
@@ -606,6 +612,7 @@ const (
 	DoctorSteamNoExe         = "the Steam prefix is there, but steam.exe is missing"
 	DoctorSteamNoApp         = "installed, but the Mac app is missing"
 	DoctorSteamFix           = "windoof steam setup"
+	DoctorSteamOutdatedFix   = "windoof upgrade steam"
 )
 
 func DoctorInnoextractOK(version string) string { return version }
@@ -626,6 +633,9 @@ func DoctorQuarantineFailed(dir string, err error) string {
 func DoctorSteamOK(app string) string { return "installed; app: " + app }
 func DoctorSteamBroken(err error) string {
 	return "cannot read the Steam prefix: " + err.Error()
+}
+func DoctorSteamOutdated(missing []string) string {
+	return "the graphics profile of the steam prefix is old; missing: " + strings.Join(missing, ", ")
 }
 func DoctorSteamKind(kind string) string {
 	return fmt.Sprintf("the prefix steam is not a Steam prefix (kind %q)", kind)
@@ -753,6 +763,9 @@ func MsgSteamStarting() string { return "Starting Steam ..." }
 func MsgSteamRaise() string    { return "Steam is already open. Bringing it to the front ..." }
 func MsgSteamStartingSilent() string {
 	return "Steam is not running. Starting it in the background ..."
+}
+func MsgSteamProfileOutdated(missing []string) string {
+	return "The graphics profile of the steam prefix is old. Run `windoof upgrade steam` to add: " + strings.Join(missing, ", ")
 }
 func MsgSteamEnded() string { return "Steam has ended." }
 func MsgSteamRunGame(appid int, name string) string {

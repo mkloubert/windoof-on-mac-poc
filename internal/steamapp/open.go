@@ -28,6 +28,7 @@ import (
 
 	"github.com/mkloubert/windoof-on-mac-poc/internal/launch"
 	"github.com/mkloubert/windoof-on-mac-poc/internal/paths"
+	"github.com/mkloubert/windoof-on-mac-poc/internal/prefix"
 	"github.com/mkloubert/windoof-on-mac-poc/internal/ui"
 	"github.com/mkloubert/windoof-on-mac-poc/internal/wine"
 )
@@ -70,6 +71,9 @@ func (s Service) profileEnv(ctx context.Context, d launch.Deps, logFile *os.File
 	if err != nil {
 		return wine.Env{}, nil, err
 	}
+	if hint := s.outdatedHintFor(st); hint != "" {
+		fmt.Fprintln(s.warn(), hint)
+	}
 	rt, err := launch.EnsureRuntime(ctx, d, st.RuntimeID)
 	if err != nil {
 		return wine.Env{}, nil, err
@@ -87,6 +91,27 @@ func (s Service) profileEnv(ctx context.Context, d launch.Deps, logFile *os.File
 		return wine.Env{}, nil, err
 	}
 	return w, done, nil
+}
+
+// outdatedHint returns the hint to run `windoof upgrade steam`, when the
+// index profile has components that the pinned profile of the prefix lacks.
+// It is empty when there is nothing to say. It never changes the prefix.
+func (s Service) outdatedHint() string {
+	st, err := s.loadState()
+	if err != nil {
+		return ""
+	}
+	return s.outdatedHintFor(st)
+}
+
+func (s Service) outdatedHintFor(st prefix.State) string {
+	if s.D.Index == nil {
+		return ""
+	}
+	if missing := st.MissingProfileComponents(s.D.Index); len(missing) > 0 {
+		return ui.MsgSteamProfileOutdated(missing)
+	}
+	return ""
 }
 
 // exitResult turns the result of a finished command into its exit code. Only

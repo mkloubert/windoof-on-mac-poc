@@ -296,9 +296,10 @@ func checkDisk(sys System, l paths.Layout) Check {
 
 // SteamPaths says where the parts of the Steam setup are.
 type SteamPaths struct {
-	Prefix string // name of the Steam prefix
-	Exe    string // unix path of steam.exe in the prefix
-	App    string // path of the Mac app
+	Prefix string       // name of the Steam prefix
+	Exe    string       // unix path of steam.exe in the prefix
+	App    string       // path of the Mac app
+	Index  *index.Index // the index from the local cache (nil: none)
 }
 
 // CheckSteam checks the Steam setup: the Steam prefix, steam.exe and the Mac
@@ -331,6 +332,10 @@ func CheckSteam(l paths.Layout, sp SteamPaths) Check {
 	}
 	if fi, err := os.Stat(sp.App); err != nil || !fi.IsDir() {
 		c.Detail = ui.DoctorSteamNoApp
+		return c
+	}
+	if missing := st.MissingProfileComponents(sp.Index); len(missing) > 0 {
+		c.Detail, c.Fix = ui.DoctorSteamOutdated(missing), ui.DoctorSteamOutdatedFix
 		return c
 	}
 	return Check{Name: NameSteam, Detail: ui.DoctorSteamOK(sp.App)}

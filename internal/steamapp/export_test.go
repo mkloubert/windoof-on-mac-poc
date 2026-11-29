@@ -24,3 +24,6 @@ func ExeHashed(path string) bool {
 	_, ok := exeCache.m[path]
 	return ok
 }
+
+// OutdatedHint returns the text of the outdated profile hint (empty: none).
+func (s Service) OutdatedHint() string { return s.outdatedHint() }

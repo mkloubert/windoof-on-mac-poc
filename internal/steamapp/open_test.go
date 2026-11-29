@@ -292,3 +292,55 @@ func TestSyncFlushTimeout(t *testing.T) {
 		t.Errorf("no timeout line in the logs %q", logs)
 	}
 }
+
+// addWebhelper makes the index profile list one more component than the
+// pinned profile of the prefix.
+func (f *fixture) addWebhelper() {
+	f.t.Helper()
+	f.s.D.Index.Profiles[0].Components = append(f.s.D.Index.Profiles[0].Components, "steam-webhelper")
+}
+
+func TestOpenWarnsOutdatedProfile(t *testing.T) {
+	f := newFixture(t)
+	f.setup()
+	before := f.state()
+	f.addWebhelper()
+	f.s.PollInterval = 10 * time.Millisecond
+	var warn strings.Builder
+	f.s.Warn = &warn
+	if err := f.s.Open(context.Background()); err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	want := ui.MsgSteamProfileOutdated([]string{"steam-webhelper"})
+	if n := strings.Count(warn.String(), want); n != 1 {
+		t.Errorf("%d hints in %q, want %q", n, warn.String(), want)
+	}
+	if !strings.Contains(want, "windoof upgrade steam") || !strings.Contains(want, "steam-webhelper") {
+		t.Errorf("hint text %q", want)
+	}
+	// The prefix is not changed.
+	after := f.state()
+	if !slices.Equal(after.ProfileComponents, before.ProfileComponents) {
+		t.Errorf("components changed: %v -> %v", before.ProfileComponents, after.ProfileComponents)
+	}
+}
+
+func TestOpenNoHintWhenCurrent(t *testing.T) {
+	f := newFixture(t)
+	f.setup()
+	f.s.PollInterval = 10 * time.Millisecond
+	var warn strings.Builder
+	f.s.Warn = &warn
+	if err := f.s.Open(context.Background()); err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	if warn.Len() != 0 || strings.Contains(f.out.String(), "windoof upgrade") {
+		t.Errorf("unexpected hint: %q %q", warn.String(), f.out.String())
+	}
+	// Without an index there is no hint either.
+	f.addWebhelper()
+	f.s.D.Index = nil
+	if got := f.s.OutdatedHint(); got != "" {
+		t.Errorf("hint without index: %q", got)
+	}
+}

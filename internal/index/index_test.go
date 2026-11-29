@@ -566,3 +566,45 @@ func TestLoadWithoutSteam(t *testing.T) {
 		t.Fatalf("idx %+v errs %v", idx, errs)
 	}
 }
+
+func TestLoadPrefixFromRuntime(t *testing.T) {
+	sha := strings.Repeat("a", 64)
+	comp := func(name, extra string) string {
+		return "[[component]]\nname = \"" + name + "\"\nversion = \"1\"\nsource = \"url\"\nurl = \"u\"\nsha256 = \"" + sha + "\"\n" + extra + "\n"
+	}
+	data := "version = 11\n" +
+		comp("good", `prefix_dlls = { x86_64 = ["x64/winmm.dll"] }
+prefix_from_runtime = [ { from = "lib/wine/x86_64-windows/winmm.dll", to = "x86_64/winmm_orig.dll" }, { from = "lib/wine/i386-windows/winmm.dll", to = "i386/winmm_orig.dll" } ]`) +
+		comp("dotdot", `prefix_from_runtime = [ { from = "../x/winmm.dll", to = "x86_64/winmm_orig.dll" } ]`) +
+		comp("abs", `prefix_from_runtime = [ { from = "/lib/winmm.dll", to = "x86_64/winmm_orig.dll" } ]`) +
+		comp("backslash", `prefix_from_runtime = [ { from = 'lib\wine\winmm.dll', to = "x86_64/winmm_orig.dll" } ]`) +
+		comp("emptyfrom", `prefix_from_runtime = [ { from = "", to = "x86_64/winmm_orig.dll" } ]`) +
+		comp("badarch", `prefix_from_runtime = [ { from = "lib/winmm.dll", to = "arm64/winmm_orig.dll" } ]`) +
+		comp("todotdot", `prefix_from_runtime = [ { from = "lib/winmm.dll", to = "x86_64/../winmm_orig.dll" } ]`) +
+		comp("tobackslash", `prefix_from_runtime = [ { from = "lib/winmm.dll", to = 'x86_64\winmm_orig.dll' } ]`) +
+		comp("notdll", `prefix_from_runtime = [ { from = "lib/winmm.dll", to = "x86_64/winmm_orig.exe" } ]`) +
+		comp("badname", `prefix_from_runtime = [ { from = "lib/winmm.dll", to = "x86_64/.dll" } ]`) +
+		comp("clash", `prefix_dlls = { x86_64 = ["x64/WinMM_orig.dll"] }
+prefix_from_runtime = [ { from = "lib/winmm.dll", to = "x86_64/winmm_orig.dll" } ]`) +
+		// The same base name for the other arch is fine.
+		comp("otherarch", `prefix_dlls = { i386 = ["x32/winmm_orig.dll"] }
+prefix_from_runtime = [ { from = "lib/winmm.dll", to = "x86_64/winmm_orig.dll" } ]`)
+	idx, errs := loadString(t, data)
+	if len(errs) != 10 {
+		t.Errorf("got %d errors, want 10: %v", len(errs), errs)
+	}
+	var names []string
+	for _, c := range idx.Components {
+		names = append(names, c.Name)
+	}
+	if !slices.Equal(names, []string{"good", "otherarch"}) {
+		t.Fatalf("components %v", names)
+	}
+	want := []FileMap{
+		{From: "lib/wine/x86_64-windows/winmm.dll", To: "x86_64/winmm_orig.dll"},
+		{From: "lib/wine/i386-windows/winmm.dll", To: "i386/winmm_orig.dll"},
+	}
+	if !slices.Equal(idx.Components[0].PrefixFromRuntime, want) {
+		t.Errorf("prefix_from_runtime %+v", idx.Components[0].PrefixFromRuntime)
+	}
+}
