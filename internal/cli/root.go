@@ -17,7 +17,11 @@
 // Package cli defines the windoof command line interface.
 package cli
 
-import "github.com/spf13/cobra"
+import (
+	"github.com/spf13/cobra"
+
+	"github.com/mkloubert/windoof-on-mac-poc/internal/wine"
+)
 
 // NewRoot builds the root command.
 func NewRoot(version string) *cobra.Command {
@@ -26,6 +30,10 @@ func NewRoot(version string) *cobra.Command {
 		Version:       version,
 		SilenceUsage:  true,
 		SilenceErrors: true,
+		// -v also shows Wine's full debug output (in the log and, for run, on screen).
+		PersistentPreRun: func(cmd *cobra.Command, _ []string) {
+			wine.Verbose, _ = cmd.Flags().GetBool("verbose")
+		},
 	}
 	root.SetVersionTemplate("windoof {{.Version}}\n")
 	root.PersistentFlags().BoolP("verbose", "v", false, "verbose output")

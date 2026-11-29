@@ -133,6 +133,20 @@ func TestDetectUnitySibling(t *testing.T) {
 	}
 }
 
+// Unity loads Direct3D at run time, so UnityPlayer.dll often has no d3d11
+// import at all. A Unity game on Windows uses Direct3D 11 by default.
+func TestDetectUnityWithoutImports(t *testing.T) {
+	dir := t.TempDir()
+	exe := filepath.Join(dir, "DOOM II.exe")
+	touch(t, exe)
+	touch(t, filepath.Join(dir, "UnityPlayer.dll"))
+	stubRead(t, map[string][]string{"DOOM II.exe": {"kernel32.dll"}, "UnityPlayer.dll": {"kernel32.dll", "user32.dll"}})
+	got, reason := Detect(exe)
+	if got != config.DXMT || reason != ui.ReasonUnity {
+		t.Errorf("got (%s, %q)", got, reason)
+	}
+}
+
 func TestDetectUnrealSibling(t *testing.T) {
 	dir := t.TempDir()
 	exe := filepath.Join(dir, "Game.exe")

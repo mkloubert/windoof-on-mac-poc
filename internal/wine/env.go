@@ -29,6 +29,15 @@ import (
 	"github.com/mkloubert/windoof-on-mac-poc/internal/runtime"
 )
 
+// DefaultDebug is the WINEDEBUG value used when neither Env.Debug nor
+// Verbose is set. It keeps Wine's error messages (they go to the log) and
+// hides the very noisy "fixme" messages.
+const DefaultDebug = "fixme-all"
+
+// Verbose is set once by the CLI for `-v`. Then WINEDEBUG is not set at
+// all, so Wine prints its full default output (errors and fixme messages).
+var Verbose bool
+
 // Env describes how to run Wine for one prefix.
 type Env struct {
 	Runtime   runtime.Runtime
@@ -72,8 +81,8 @@ func (e Env) Environ(base []string) []string {
 		}
 		out = append(out, "WINEDLLOVERRIDES="+strings.Join(parts, ";"))
 	}
-	if !e.Debug {
-		out = append(out, "WINEDEBUG=-all")
+	if !e.Debug && !Verbose {
+		out = append(out, "WINEDEBUG="+DefaultDebug)
 	}
 	keys := make([]string, 0, len(e.Extra))
 	for k := range e.Extra {

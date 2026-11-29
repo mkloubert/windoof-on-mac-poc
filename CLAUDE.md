@@ -5,6 +5,7 @@ WinDoof (`windoof`) is a Go CLI that runs Windows games and apps on Apple Silico
 windoof is an **orchestrator**. It does not build Wine. It downloads third-party Wine builds and graphics layers (DXMT, DXVK + KosmicKrisp) and uses D3DMetal from the user's own Apple GPTK. All sources, checksums, capabilities and file layouts come from a **signed index**. The Go code stays generic.
 
 Repository: https://github.com/mkloubert/windoof-on-mac-poc (Go module `github.com/mkloubert/windoof-on-mac-poc`). The index lives in a separate repo: https://github.com/mkloubert/windoof-index (`index.DefaultURL`).
+The index *source* lives in `index/` (index.toml + fixes/, see `index/README.md`); it is packed and signed with `make index-tarball` / `make sign-index` and published as release assets of the index repo.
 
 Read these before changing behavior:
 - Spec (the authority): `docs/superpowers/specs/2026-11-28-windoof-design.md`

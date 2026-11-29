@@ -1,0 +1,33 @@
+# Example fix entry. Copy this file to add a fix for a real game.
+#
+# One file per title. The file name (without .toml) is the entry ID.
+# Raise `revision` whenever you change registry, deps or windows_version,
+# so existing prefixes are told that an update is available.
+#
+# This example matches nothing real ("example-game.exe").
+
+revision = 1
+notes = "Example entry. Shows every field. Not a real game."
+
+[match]
+# Any of these can match. A SHA-256 match wins over a name match.
+sha256 = []
+exe = "example-game.exe"
+# product = "Example Game"   # optional: must also match the exe's ProductName
+
+[settings]
+# Applied on every start:
+gfx = "wined3d"                           # auto | wined3d | dxmt | dxvk | d3dmetal | vulkan
+env = { WINEESYNC = "1" }                 # only allowed names (WINE*SYNC, DXVK_*, DXMT_*, MTL_*, ...)
+dll_overrides = { ddraw = "native,builtin" }
+args = []
+# Applied once per revision:
+windows_version = "win10"
+deps = []
+
+# Registry values, applied once per revision. Autostart keys are not allowed.
+# [[registry]]
+# key = 'HKEY_CURRENT_USER\Software\Example\Game'
+# name = "Windowed"
+# type = "REG_DWORD"
+# value = "1"

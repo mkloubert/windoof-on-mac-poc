@@ -102,5 +102,10 @@ func Detect(exePath string) (config.Backend, string) {
 			return b, ui.ReasonSibling(filepath.Base(c), reason)
 		}
 	}
+	// Unity loads Direct3D at run time, so its DLL may import nothing useful.
+	// Unity games on Windows use Direct3D 11 by default.
+	if _, err := os.Stat(candidates[0]); err == nil {
+		return config.DXMT, ui.ReasonUnity
+	}
 	return config.WineD3D, ui.ReasonNoGraphicsImport
 }

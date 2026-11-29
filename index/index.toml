@@ -1,0 +1,181 @@
+# WinDoof index
+#
+# This file tells windoof what it may download, from where, and with which
+# SHA-256. windoof only trusts it if index.tar.gz is signed with your
+# private key (see README.md, "The index").
+#
+# Rules:
+# - Every url entry needs the exact SHA-256 of the file (64 lowercase hex chars).
+# - IDs, names, versions and verbs: letters, digits, ". _ + -" only.
+# - Paths (root, wine_bin, runtime_files, prefix_dlls) are relative, no "..".
+# - Never add Apple's D3DMetal here. Users import it with `windoof setup-gptk`.
+#
+# Raise `version` by one each time you publish a new index.
+
+version = 4
+
+# ---------------------------------------------------------------------------
+# Runtimes (Wine builds)
+# ---------------------------------------------------------------------------
+
+# Gcenx wine-devel 11.21 for macOS (x86_64, runs through Rosetta 2).
+# New WoW64 mode: no i386-unix parts; 32-bit programs run in 64-bit prefixes.
+# Release: https://github.com/Gcenx/macOS_Wine_builds/releases/tag/11.21
+[[runtime]]
+id = "gcenx-wine-devel-11.21"
+url = "https://github.com/Gcenx/macOS_Wine_builds/releases/download/11.21/wine-devel-11.21-osx64.tar.xz"
+sha256 = "9909b486657e10ab66c7279371ae1f990345b596b3b1b3a0cf21f28af24fa0ce"
+root = "Wine Devel.app/Contents/Resources/wine"
+wine_bin = "bin/wine"
+wineserver_bin = "bin/wineserver"
+arch = "x86_64"
+default = false
+
+[runtime.capabilities]
+wine_base = "11.21"
+wow64_new = true
+# Only wined3d: DXMT needs a CrossOver-based Wine (its winemac.drv must export
+# the macdrv_*metal* functions); upstream Wine does not. Tested on a real Mac:
+# DXMT loads, then fails with "your Wine has no exported symbols needed by DXMT".
+# dxvk needs KosmicKrisp (not packaged yet). d3dmetal needs a GPTK Wine
+# (`--runtime path:/Applications/Game Porting Toolkit.app/Contents/Resources/wine`).
+backends = ["wined3d"]
+requires_rosetta = true
+min_macos = "26.0"
+
+# Own CrossOver-based build (https://github.com/mkloubert/windoof-wine).
+# Built from crossover-sources-26.3.0.tar.gz. Its winemac.drv exports
+# macdrv_functions, so DXMT works.
+# Release: https://github.com/mkloubert/windoof-wine/releases/tag/cx26.3.0-1
+[[runtime]]
+id = "windoof-wine-cx26.3.0-1"
+url = "https://github.com/mkloubert/windoof-wine/releases/download/cx26.3.0-1/windoof-wine-cx26.3.0-1-x86_64.tar.xz"
+sha256 = "12545a00d7dffdbd257277ed6f56a35cb63698ea86935e71083a6d55d0f83a80"
+root = "wine"
+wine_bin = "bin/wine"
+wineserver_bin = "bin/wineserver"
+arch = "x86_64"
+default = false
+
+[runtime.capabilities]
+wine_base = "cx26.3.0"
+wow64_new = true
+backends = ["wined3d", "dxmt"]
+requires_rosetta = true
+min_macos = "26.0"
+
+# Same sources, now with GStreamer 1.28.9 (+ FFmpeg) for video playback
+# (Media Foundation / DirectShow: game intros and cut scenes).
+# Release: https://github.com/mkloubert/windoof-wine/releases/tag/cx26.3.0-2
+[[runtime]]
+id = "windoof-wine-cx26.3.0-2"
+url = "https://github.com/mkloubert/windoof-wine/releases/download/cx26.3.0-2/windoof-wine-cx26.3.0-2-x86_64.tar.xz"
+sha256 = "161170f979fea4937578e29ecb346b54cb2334b19654f1bf9bb00e40eb882cc1"
+root = "wine"
+wine_bin = "bin/wine"
+wineserver_bin = "bin/wineserver"
+arch = "x86_64"
+default = false
+
+[runtime.capabilities]
+wine_base = "cx26.3.0"
+wow64_new = true
+backends = ["wined3d", "dxmt"]
+requires_rosetta = true
+min_macos = "26.0"
+
+# cx26.3.0-2 plus the GStreamer parts it lacked: effects (deinterlace,
+# which winegstreamer needs for every video) and base-crypto (OpenSSL).
+# Release: https://github.com/mkloubert/windoof-wine/releases/tag/cx26.3.0-3
+[[runtime]]
+id = "windoof-wine-cx26.3.0-3"
+url = "https://github.com/mkloubert/windoof-wine/releases/download/cx26.3.0-3/windoof-wine-cx26.3.0-3-x86_64.tar.xz"
+sha256 = "ad8cb59bf29b225b22032a33703eaa6b6e479043b4a0fe31cb0f127c31f670f3"
+root = "wine"
+wine_bin = "bin/wine"
+wineserver_bin = "bin/wineserver"
+arch = "x86_64"
+default = true
+
+[runtime.capabilities]
+wine_base = "cx26.3.0"
+wow64_new = true
+backends = ["wined3d", "dxmt"]
+requires_rosetta = true
+min_macos = "26.0"
+
+# ---------------------------------------------------------------------------
+# Graphics components
+# ---------------------------------------------------------------------------
+
+# DXMT v0.80 (Direct3D 10/11 -> Metal), "builtin" build.
+# The builtin build replaces Wine's own d3d11/dxgi/d3d10core inside a copy of
+# the runtime (an "overlay"). winemetal.dll must ALSO be in the prefix
+# (system32 / syswow64), see the DXMT installation guide. Tested on a real Mac.
+# Needs a runtime with the "dxmt" capability (CrossOver-based Wine).
+# Version "v0.80-2": same files as "v0.80", plus winemetal.dll in the prefix.
+# Release: https://github.com/3Shain/dxmt/releases/tag/v0.80
+[[component]]
+name = "dxmt"
+version = "v0.80-2"
+source = "url"
+url = "https://github.com/3Shain/dxmt/releases/download/v0.80/dxmt-v0.80-builtin.tar.gz"
+sha256 = "8f260e36b5739e68f3bad613381441385c4dc7b85b78ba8de653d5a6a264529d"
+root = "v0.80"
+default = true
+prefix_dlls = { x86_64 = ["x86_64-windows/winemetal.dll"], i386 = ["i386-windows/winemetal.dll"] }
+runtime_files = [
+  { from = "x86_64-unix/winemetal.so", to = "lib/wine/x86_64-unix/winemetal.so" },
+  { from = "x86_64-windows/winemetal.dll", to = "lib/wine/x86_64-windows/winemetal.dll" },
+  { from = "x86_64-windows/d3d11.dll", to = "lib/wine/x86_64-windows/d3d11.dll" },
+  { from = "x86_64-windows/dxgi.dll", to = "lib/wine/x86_64-windows/dxgi.dll" },
+  { from = "x86_64-windows/d3d10core.dll", to = "lib/wine/x86_64-windows/d3d10core.dll" },
+  { from = "i386-windows/winemetal.dll", to = "lib/wine/i386-windows/winemetal.dll" },
+  { from = "i386-windows/d3d11.dll", to = "lib/wine/i386-windows/d3d11.dll" },
+  { from = "i386-windows/dxgi.dll", to = "lib/wine/i386-windows/dxgi.dll" },
+  { from = "i386-windows/d3d10core.dll", to = "lib/wine/i386-windows/d3d10core.dll" },
+]
+
+# DXVK 3.2 (Direct3D 8/9/10/11 -> Vulkan). Listed so it is ready, but the
+# runtime above does not offer the dxvk backend until a KosmicKrisp component
+# exists. Release: https://github.com/doitsujin/dxvk/releases/tag/v3.2
+[[component]]
+name = "dxvk"
+version = "3.2"
+source = "url"
+url = "https://github.com/doitsujin/dxvk/releases/download/v3.2/dxvk-3.2.tar.gz"
+sha256 = "17449ed21602377971289eb2984750699825ac1bac3bbfa2426b2bba0f355692"
+root = "dxvk-3.2"
+default = true
+prefix_dlls = { x86_64 = ["x64/d3d8.dll", "x64/d3d9.dll", "x64/d3d10core.dll", "x64/d3d11.dll", "x64/dxgi.dll"], i386 = ["x32/d3d8.dll", "x32/d3d9.dll", "x32/d3d10core.dll", "x32/d3d11.dll", "x32/dxgi.dll"] }
+overrides = ["d3d8", "d3d9", "d3d10core", "d3d11", "dxgi"]
+
+# D3DMetal (Direct3D 11/12 -> Metal) from Apple's Game Porting Toolkit.
+# Never downloaded. The user imports it with `windoof setup-gptk`.
+[[component]]
+name = "d3dmetal"
+version = "gptk"
+source = "user-gptk"
+root = "redist/lib"
+default = true
+
+# ---------------------------------------------------------------------------
+# Dependencies (`windoof deps <name> <verb>`)
+# ---------------------------------------------------------------------------
+# Verbs not listed here fall back to `winetricks`, if it is installed
+# (brew install winetricks): for example d3dx9, dotnet48, corefonts.
+
+# Microsoft Visual C++ 2015-2022 redistributable (x64 + x86).
+[[dep]]
+verb = "vcrun2022"
+url = "https://download.visualstudio.microsoft.com/download/pr/e9604e21-4b79-4096-a4b3-1b63d4b55b4d/CC0FF0EB1DC3F5188AE6300FAEF32BF5BEEBA4BDD6E8E445A9184072096B713B/VC_redist.x64.exe"
+sha256 = "cc0ff0eb1dc3f5188ae6300faef32bf5beeba4bdd6e8e445a9184072096b713b"
+kind = "exe"
+args = ["/install", "/quiet", "/norestart"]
+
+[[dep]]
+verb = "vcrun2022"
+url = "https://download.visualstudio.microsoft.com/download/pr/e9604e21-4b79-4096-a4b3-1b63d4b55b4d/0C09F2611660441084CE0DF425C51C11E147E6447963C3690F97E0B25C55ED64/VC_redist.x86.exe"
+sha256 = "0c09f2611660441084ce0df425c51c11e147e6447963c3690f97e0b25c55ed64"
+kind = "exe"
+args = ["/install", "/quiet", "/norestart"]

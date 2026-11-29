@@ -135,31 +135,41 @@ func checkAppleSilicon(sys System) Check {
 }
 
 // defaultRuntimeNeedsRosetta looks at the runtime a new prefix would use.
-func defaultRuntimeNeedsRosetta(ix *index.Index, rts runtime.Store) bool {
-	if ix == nil {
-		return false
-	}
+// known is false when that runtime cannot be found (for example when the
+// index is not available yet).
+func defaultRuntimeNeedsRosetta(ix *index.Index, rts runtime.Store) (needs, known bool) {
 	id := rts.Global.DefaultRuntime
 	if id != "" {
-		if m, ok := ix.Runtime(id); ok {
-			return m.Caps.RequiresRosetta
+		if ix != nil {
+			if m, ok := ix.Runtime(id); ok {
+				return m.Caps.RequiresRosetta, true
+			}
 		}
 		if r, err := rts.Load(id); err == nil {
-			return r.Caps.RequiresRosetta
+			return r.Caps.RequiresRosetta, true
 		}
-		return false
+		return false, false
+	}
+	if ix == nil {
+		return false, false
 	}
 	m, ok := ix.DefaultRuntime()
-	return ok && m.Caps.RequiresRosetta
+	if !ok {
+		return false, false
+	}
+	return m.Caps.RequiresRosetta, true
 }
 
 func checkRosetta(sys System, ix *index.Index, rts runtime.Store) Check {
 	c := Check{Name: NameRosetta}
+	needs, known := defaultRuntimeNeedsRosetta(ix, rts)
 	switch {
-	case !defaultRuntimeNeedsRosetta(ix, rts):
-		c.Detail = ui.DoctorRosettaNotNeeded
 	case sys.Rosetta():
 		c.Detail = ui.DoctorRosettaOK
+	case !known:
+		c.Level, c.Detail, c.Fix = Warn, ui.DoctorRosettaUnknown, ui.DoctorRosettaFix
+	case !needs:
+		c.Detail = ui.DoctorRosettaNotNeeded
 	default:
 		c.Level, c.Detail, c.Fix = Fail, ui.DoctorRosettaFail, ui.DoctorRosettaFix
 	}

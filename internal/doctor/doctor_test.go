@@ -29,6 +29,7 @@ import (
 	"github.com/mkloubert/windoof-on-mac-poc/internal/index"
 	"github.com/mkloubert/windoof-on-mac-poc/internal/paths"
 	wdruntime "github.com/mkloubert/windoof-on-mac-poc/internal/runtime"
+	"github.com/mkloubert/windoof-on-mac-poc/internal/ui"
 )
 
 type fakeSystem struct {
@@ -175,6 +176,27 @@ func TestDoctorRosettaNotNeeded(t *testing.T) {
 	s.rosetta = false
 	if got := find(t, doctor.Run(s, e.layout, e.ix, e.rts, e.comps), doctor.NameRosetta); got.Level != doctor.OK {
 		t.Errorf("level %v, want OK", got.Level)
+	}
+}
+
+func TestDoctorRosettaUnknownWithoutIndex(t *testing.T) {
+	e := newEnv(t, false)
+	s := goodSystem()
+	s.rosetta = false
+	got := find(t, doctor.Run(s, e.layout, nil, e.rts, e.comps), doctor.NameRosetta)
+	if got.Level != doctor.Warn {
+		t.Errorf("level %v, want Warn", got.Level)
+	}
+	if !strings.Contains(got.Fix, "softwareupdate --install-rosetta --agree-to-license") {
+		t.Errorf("fix %q", got.Fix)
+	}
+}
+
+func TestDoctorRosettaUnknownButInstalled(t *testing.T) {
+	e := newEnv(t, false)
+	got := find(t, doctor.Run(goodSystem(), e.layout, nil, e.rts, e.comps), doctor.NameRosetta)
+	if got.Level != doctor.OK || got.Detail != ui.DoctorRosettaOK {
+		t.Errorf("got %v %q, want OK %q", got.Level, got.Detail, ui.DoctorRosettaOK)
 	}
 }
 

@@ -27,7 +27,9 @@ import (
 // Backend detection reasons.
 const (
 	ReasonNoGraphicsImport = "no known graphics library imported"
-	ReasonImportTableBad   = "import table not readable: falling back to wined3d"
+	// ReasonUnity is used for Unity games whose UnityPlayer.dll loads Direct3D at run time.
+	ReasonUnity          = "Unity game (UnityPlayer.dll), uses Direct3D 11"
+	ReasonImportTableBad = "import table not readable: falling back to wined3d"
 )
 
 // ReasonImports names the import that selected a backend.
@@ -451,6 +453,7 @@ const (
 	DoctorRosettaOK        = "installed"
 	DoctorRosettaNotNeeded = "not needed by the default runtime"
 	DoctorRosettaFail      = "the default runtime needs Rosetta 2, but it is not installed"
+	DoctorRosettaUnknown   = "not installed; the default runtime is not known yet (no index), and the current Wine builds need Rosetta 2"
 	DoctorRosettaFix       = "softwareupdate --install-rosetta --agree-to-license"
 	DoctorRuntimesNone     = "no runtime installed yet; the default runtime is downloaded on the first run"
 	DoctorD3DMetalOK       = "imported"

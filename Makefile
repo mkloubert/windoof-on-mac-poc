@@ -20,6 +20,8 @@ VERSION ?= dev
 INDEX_PUBKEY ?=
 # Private key file for "make sign-index".
 SIGN_KEY ?=
+# A leading "~/" is not expanded by the shell in "make VAR=~/...", so do it here.
+SIGN_KEY_FILE = $(patsubst ~/%,$(HOME)/%,$(SIGN_KEY))
 # Folder with index.toml and fixes/ for "make index-tarball".
 INDEX_DIR ?= index
 # The index archive that "make index-tarball" writes and "make sign-index" signs.
@@ -47,4 +49,4 @@ index-tarball:
 # Writes $(INDEX_FILE).sig next to the index archive.
 sign-index:
 	@test -n "$(SIGN_KEY)" || { echo "usage: make sign-index SIGN_KEY=<key file> [INDEX_FILE=<index.tar.gz>]"; exit 1; }
-	go run ./cmd/windoof-sign sign "$(SIGN_KEY)" "$(INDEX_FILE)"
+	go run ./cmd/windoof-sign sign "$(SIGN_KEY_FILE)" "$(INDEX_FILE)"

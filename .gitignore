@@ -3,3 +3,8 @@
 
 # Never commit private signing keys
 *.key
+
+/.apps/
+
+# Separate repo (mkloubert/windoof-wine), prepared here
+/windoof-wine/

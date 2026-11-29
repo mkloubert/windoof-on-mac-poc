@@ -52,7 +52,7 @@ func TestEnvironStripsInherited(t *testing.T) {
 		"VK_DRIVER_FILES=/a", "VK_ICD_FILENAMES=/b", "HOME=/h", "WINEDLLOVERRIDES=foo=n"}
 	e := Env{Runtime: testRT(), Prefix: "/new", Arch: "wow64"}
 	env := e.Environ(base)
-	want := []string{"PATH=/bin", "HOME=/h", "WINEPREFIX=/new", "WINEARCH=wow64", "WINEDEBUG=-all"}
+	want := []string{"PATH=/bin", "HOME=/h", "WINEPREFIX=/new", "WINEARCH=wow64", "WINEDEBUG=" + DefaultDebug}
 	for _, w := range want {
 		if !has(env, w) {
 			t.Errorf("missing %s in %v", w, env)
@@ -77,11 +77,23 @@ func TestEnvironNoArch(t *testing.T) {
 }
 
 func TestEnvironDebug(t *testing.T) {
-	if env := (Env{Runtime: testRT(), Prefix: "/p"}).Environ(nil); !has(env, "WINEDEBUG=-all") {
+	// Default: errors are kept (they go to the log), fixme noise is hidden.
+	if DefaultDebug != "fixme-all" {
+		t.Errorf("DefaultDebug = %q", DefaultDebug)
+	}
+	if env := (Env{Runtime: testRT(), Prefix: "/p"}).Environ(nil); !has(env, "WINEDEBUG=fixme-all") {
 		t.Errorf("got %v", env)
 	}
 	if env := (Env{Runtime: testRT(), Prefix: "/p", Debug: true}).Environ(nil); hasPrefix(env, "WINEDEBUG=") {
 		t.Errorf("got %v", env)
+	}
+}
+
+func TestEnvironVerboseSwitch(t *testing.T) {
+	Verbose = true
+	t.Cleanup(func() { Verbose = false })
+	if env := (Env{Runtime: testRT(), Prefix: "/p"}).Environ(nil); hasPrefix(env, "WINEDEBUG=") {
+		t.Errorf("verbose must not set WINEDEBUG: %v", env)
 	}
 }
 
@@ -91,7 +103,7 @@ func TestEnvironExtra(t *testing.T) {
 	if !has(env, "ALPHA=2") || !has(env, "ZED=1") || has(env, "ALPHA=old") {
 		t.Fatalf("got %v", env)
 	}
-	if !has(env, "WINEDEBUG=+all") || has(env, "WINEDEBUG=-all") {
+	if !has(env, "WINEDEBUG=+all") || has(env, "WINEDEBUG="+DefaultDebug) {
 		t.Fatalf("extra must win: %v", env)
 	}
 	if slices.Index(env, "ALPHA=2") > slices.Index(env, "ZED=1") {
