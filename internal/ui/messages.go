@@ -22,6 +22,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 )
 
 // Backend detection reasons.
@@ -57,14 +58,20 @@ const (
 )
 
 func ErrEntryNoMatch(id string) error { return fmt.Errorf("entry %s: %s", id, MsgNoMatch) }
+func ErrEntryBadAppID(id string) error {
+	return fmt.Errorf("entry %s: steam_appid must not be negative", id)
+}
+func ErrEntryAnticheat(id, v string) error {
+	return fmt.Errorf("entry %s: anticheat %q is not allowed (use eac or battleye)", id, v)
+}
 func ErrEntryEnvNotAllowed(id, k string) error {
 	return fmt.Errorf("entry %s: environment variable %q is not allowed", id, k)
 }
 func ErrEntryOverrideNotAllowed(id, dll, v string) error {
 	return fmt.Errorf("entry %s: DLL override %q=%q is not allowed", id, dll, v)
 }
-func ErrEntryRegType(id, t string) error {
-	return fmt.Errorf("entry %s: registry type %q is not allowed", id, t)
+func ErrEntryReservedID(id, prefix string) error {
+	return fmt.Errorf("entry %s: IDs that start with %q are reserved for windoof", id, prefix)
 }
 func ErrEntryWrap(id string, err error) error { return fmt.Errorf("entry %s: %w", id, err) }
 
@@ -135,7 +142,44 @@ func IndexWhatRuntime(id string) string { return "runtime " + id }
 func IndexWhatComponent(name, ver string) string {
 	return "component " + name + " " + ver
 }
-func IndexWhatDep(verb string) string           { return "dependency " + verb }
+func IndexWhatDep(verb string) string     { return "dependency " + verb }
+func IndexWhatSteam() string              { return "steam" }
+func IndexWhatProfile(name string) string { return "profile " + name }
+func ErrIndexSteamURL(what, url string) error {
+	return fmt.Errorf("%s: the download URL %q must start with https://", what, url)
+}
+func ErrIndexRevision(what string, rev int) error {
+	return fmt.Errorf("%s: revision %d must not be negative", what, rev)
+}
+func ErrIndexWindowsVersion(what, v string) error {
+	return fmt.Errorf("%s: unknown Windows version %q", what, v)
+}
+func ErrIndexProfileEmpty(what string) error {
+	return fmt.Errorf("%s: the component list is empty", what)
+}
+func ErrIndexProfileNoDefault(what, name string) error {
+	return fmt.Errorf("%s: component %q has no entry with default = true", what, name)
+}
+func ErrIndexProfileComponent(what, name string) error {
+	return fmt.Errorf("%s: component %q is not in the index", what, name)
+}
+func ErrIndexProfileKey(what, key string) error {
+	return fmt.Errorf("%s: unknown key %q (a filter needs a component of the profile)", what, key)
+}
+func ErrIndexProfileFilter(what, comp, key string) error {
+	return fmt.Errorf("%s: filter for %s: unknown or bad key %q (use prefix_dlls and overrides, both lists of text)", what, comp, key)
+}
+func ErrIndexProfileDLL(what, comp, dll string) error {
+	return fmt.Errorf("%s: filter for %s: %q must be a plain file name like \"d3d9.dll\"", what, comp, dll)
+}
+func ErrIndexProfileDup(what string) error { return fmt.Errorf("%s: the name is used twice", what) }
+
+// Profiles in launch.
+func ErrProfileUnknown(name string) error {
+	return fmt.Errorf("graphics profile %q is not in the index; run `windoof fixes update`", name)
+}
+func MsgRunProfile(name string) string          { return "profile " + name }
+func MsgRunProfileReason() string               { return "the prefix uses a fixed graphics profile" }
 func ErrIndexFile(path string, err error) error { return fmt.Errorf("%s: %w", path, err) }
 func ErrIndexKeyFormat(err error) error {
 	return fmt.Errorf("public index key is invalid: %w", err)
@@ -283,17 +327,16 @@ func ErrNoDepInstaller(id string) error {
 	return fmt.Errorf("fix %s needs dependencies, but no installer is available", id)
 }
 
-// ErrEntryRegKey is returned for registry keys that could start code later.
-func ErrEntryRegKey(id, key, name string) error {
-	return fmt.Errorf("entry %s: registry key %q (value %q) is not allowed", id, key, name)
-}
-
 func ErrRegBadChars(key, name string) error {
 	return fmt.Errorf("registry value %q in %q has control characters or brackets", name, key)
 }
 func ErrRegBadDword(key, name, v string) error {
 	return fmt.Errorf("registry value %q in %q: %q is not a valid REG_DWORD number", name, key, v)
 }
+func ErrRegKeyDenied(key, name string) error {
+	return fmt.Errorf("registry key %q (value %q) is not allowed", key, name)
+}
+func ErrRegType(t string) error { return fmt.Errorf("registry type %q is not allowed", t) }
 
 // Dependencies.
 // ErrUnknownVerb is the base error for a verb that nothing can install.
@@ -302,6 +345,17 @@ var ErrUnknownVerb = errors.New("unknown dependency")
 func ErrUnknownVerbNamed(verb string) error {
 	return fmt.Errorf("%w %q (not in the index, and winetricks is not installed)", ErrUnknownVerb, verb)
 }
+
+// MsgDepServerWaitTimeout is logged when a dependency installer is done but
+// other programs (such as Steam) still run in the prefix.
+func MsgDepServerWaitTimeout(verb string, wait time.Duration) string {
+	return fmt.Sprintf("dependency %s: the installer is done, but programs still run in the prefix after %s. Going on without waiting for them.", verb, wait)
+}
+
+// MsgRunSteamWindowsVersion is printed when `windoof run --prefix steam`
+// would change the Windows version of the whole Steam prefix.
+const MsgRunSteamWindowsVersion = "warning: windoof does not change the Windows version of the whole Steam prefix. Per-game Windows versions in the Steam prefix come from `windoof steam sync`."
+
 func ErrDepStep(verb, step string, err error) error {
 	return &stepError{fmt.Sprintf("dependency %s: %s failed: %v", verb, step, err), err}
 }
@@ -447,6 +501,12 @@ const (
 func PromptConfirmRemove(name string) string {
 	return "Remove prefix " + name + " with all its data and logs? [y/N] "
 }
+
+// MsgRemoveSteamWarning is the confirm prompt of `rm` for the Steam prefix.
+func MsgRemoveSteamWarning(name string) string {
+	return "Remove prefix " + name + "? This deletes Steam with ALL installed Steam games, their local saves and the logs. " +
+		"Saves in Steam Cloud stay in your Steam account. [y/N] "
+}
 func MsgRemoveAborted() string      { return "Nothing was removed." }
 func MsgRemoved(name string) string { return "Removed prefix " + name }
 func MsgKilled(name string) string  { return "Stopped Wine in prefix " + name }
@@ -482,7 +542,19 @@ func ErrBackupBroken(dir string, err error) error {
 const (
 	MsgUpgradeFixesNoExe   = "fixes skipped: no program was started in this prefix yet (or it is gone)"
 	MsgUpgradeFixesNoMatch = "fixes skipped: no fix matches the last program"
+	MsgUpgradeSteamFixes   = "fixes skipped: in the Steam prefix, `windoof steam sync` applies the fixes"
 )
+
+// ErrUpgradeSteamFixes means `upgrade --fixes` was used on the Steam prefix.
+var ErrUpgradeSteamFixes = errors.New("`windoof upgrade --fixes` does not work for the Steam prefix; run `windoof steam sync` instead")
+
+func MsgUpgradeProfile(name string) string { return "profile " + name + ": taken again from the index" }
+func MsgUpgradeProfileNoIndex(name string) string {
+	return "profile " + name + ": the index is not available; the pinned profile stays"
+}
+func MsgUpgradeProfileGone(name string) string {
+	return "profile " + name + ": not in the index; the pinned profile stays"
+}
 
 func MsgUpgradeBackup(dir string) string { return "backup: " + dir }
 func MsgUpgradeRuntime(from, to string) string {
@@ -510,6 +582,7 @@ const (
 	DoctorNameInnoextract  = "innoextract"
 	DoctorNameQuarantine   = "Quarantine"
 	DoctorNameDisk         = "Free disk space"
+	DoctorNameSteam        = "Steam"
 
 	DoctorAppleSiliconOK     = "yes"
 	DoctorAppleSiliconFail   = "windoof needs an Apple Silicon Mac"
@@ -528,6 +601,11 @@ const (
 	DoctorInnoextractMissing = "not found; only needed for GOG installers"
 	DoctorInnoextractFix     = "brew install innoextract"
 	DoctorQuarantineNone     = "nothing to clear"
+	DoctorSteamNone          = "not set up (optional)"
+	DoctorSteamNoState       = "the Steam prefix folder is there, but prefix.json is missing"
+	DoctorSteamNoExe         = "the Steam prefix is there, but steam.exe is missing"
+	DoctorSteamNoApp         = "installed, but the Mac app is missing"
+	DoctorSteamFix           = "windoof steam setup"
 )
 
 func DoctorInnoextractOK(version string) string { return version }
@@ -545,6 +623,14 @@ func DoctorQuarantineCleared(n int) string {
 func DoctorQuarantineFailed(dir string, err error) string {
 	return fmt.Sprintf("cannot clear the quarantine flag of %s: %v", dir, err)
 }
+func DoctorSteamOK(app string) string { return "installed; app: " + app }
+func DoctorSteamBroken(err error) string {
+	return "cannot read the Steam prefix: " + err.Error()
+}
+func DoctorSteamKind(kind string) string {
+	return fmt.Sprintf("the prefix steam is not a Steam prefix (kind %q)", kind)
+}
+func DoctorSteamKindFix() string      { return "windoof rm steam, then windoof steam setup" }
 func DoctorDiskOK(free string) string { return free + " free" }
 func DoctorDiskLow(free string) string {
 	return free + " free; at least 10 GiB are recommended"
@@ -558,4 +644,194 @@ var ErrDoctorOnlyMacOS = errors.New("only macOS")
 
 func DoctorIndexUnavailable(err error) string {
 	return "warning: the index is not available, some checks are limited: " + err.Error()
+}
+
+// Steam file errors.
+const (
+	ErrVDFTooBig       = "Steam file is too big"
+	ErrVDFDepth        = "Steam file is nested too deep"
+	ErrVDFUnterminated = "Steam file ends too early"
+	ErrVDFUnexpected   = "Steam file has an unexpected character"
+)
+
+func ErrSteamFile(path string, err error) error { return fmt.Errorf("%s: %w", path, err) }
+func ErrSteamManifestField(field string) error {
+	return fmt.Errorf("Steam app manifest has no valid %s", field)
+}
+
+// Steam appinfo errors.
+var (
+	ErrAppinfoFormat = errors.New("Steam appinfo file has an unknown format")
+	ErrAppinfoNoApp  = errors.New("Steam appinfo file has no entry for this app")
+	ErrAppinfoBroken = errors.New("Steam appinfo file is broken")
+)
+
+// Steam game exe errors.
+var (
+	ErrSteamUnsafePath = errors.New("Steam game path is not safe")
+	ErrSteamNoExe      = errors.New("no game exe found")
+)
+
+func ErrSteamGameExe(appid int, err error) error {
+	return fmt.Errorf("Steam app %d: %w", appid, err)
+}
+
+// Per-program (AppDefaults) settings errors.
+func ErrAppDefaultsExe(exe string) error {
+	return fmt.Errorf("program name %q is not a plain .exe file name", exe)
+}
+func ErrAppDefaultsDLL(dll string) error {
+	return fmt.Errorf("DLL name %q is not allowed in a DLL override", dll)
+}
+func ErrAppDefaultsMode(dll, mode string) error {
+	return fmt.Errorf("DLL override %q=%q is not allowed", dll, mode)
+}
+func ErrAppDefaultsVersion(v string) error {
+	return fmt.Errorf("unknown Windows version %q", v)
+}
+func ErrAppDefaults(exe string, err error) error {
+	return fmt.Errorf("settings for program %s: %w", exe, err)
+}
+
+// Steam setup and sync.
+var (
+	ErrSteamNoIndexEntry = errors.New("the index has no Steam entry; run `windoof fixes update` and try again")
+	ErrSteamNotInstalled = errors.New("Steam is not installed; run `windoof steam setup` first")
+	ErrSteamSetupNoExe   = errors.New("the Steam setup did not install steam.exe")
+)
+
+// ErrNotSteamPrefix means the prefix "steam" exists but has another kind.
+var ErrNotSteamPrefix = errors.New("not a Steam prefix")
+
+func ErrSteamPrefixKind(name, kind string) error {
+	return fmt.Errorf("prefix %s is %w (kind %q); remove it with `windoof rm %s` first", name, ErrNotSteamPrefix, kind, name)
+}
+func ErrSteamSetupCleanup(path string, err error) error {
+	return fmt.Errorf("could not remove the Steam setup copy %s: %w", path, err)
+}
+func ErrSteamPrefixNoState(dir string) error {
+	return fmt.Errorf("the Steam prefix %s has a Steam library but no prefix.json; windoof does not touch it. Move the library away first", dir)
+}
+func ErrSteamSetupStep(err error) error { return ErrPrefixStep("SteamSetup.exe", err) }
+func ErrSteamSync(err error) error      { return fmt.Errorf("Steam sync: %w", err) }
+func ErrSteamSyncApp(appid int, name string, err error) error {
+	return fmt.Errorf("Steam sync of app %d (%s): %w", appid, name, err)
+}
+func ErrSteamSyncFlush(err error) error {
+	return fmt.Errorf("Steam sync could not save the registry before the backup: %w", err)
+}
+
+func MsgSteamDownloading() string { return "Downloading the Steam setup ..." }
+func MsgSteamInstalling(prefix string) string {
+	return "Installing Steam into prefix " + prefix + " ..."
+}
+func MsgSteamInstalled(dir string) string { return "Steam is installed in " + dir }
+func MsgSteamFixApplied(appid int, name, fixID string, revision int) string {
+	return fmt.Sprintf("Fix %s (revision %d) is set for %s (%d)", fixID, revision, name, appid)
+}
+
+// Steam open, run and stop.
+var (
+	ErrSteamNoGame        = errors.New("no installed Steam game matches")
+	ErrSteamAmbiguousGame = errors.New("more than one installed Steam game matches")
+	ErrSteamClientMissing = errors.New("steam.exe is missing; run `windoof steam setup` to repair Steam")
+)
+
+func ErrSteamNoGameFor(query string) error {
+	return fmt.Errorf("%w %q; see `windoof steam list`", ErrSteamNoGame, query)
+}
+
+// ErrSteamAmbiguous lists the games that match. Each item is one game, for
+// example "32360 The Secret of Monkey Island".
+func ErrSteamAmbiguous(list []string) error {
+	return fmt.Errorf("%w; use the AppID:\n  %s", ErrSteamAmbiguousGame, strings.Join(list, "\n  "))
+}
+func MsgSteamGameItem(appid int, name string) string { return fmt.Sprintf("%d %s", appid, name) }
+func ErrSteamStart(err error) error                  { return ErrPrefixStep("steam.exe", err) }
+
+func MsgSteamStarting() string { return "Starting Steam ..." }
+func MsgSteamRaise() string    { return "Steam is already open. Bringing it to the front ..." }
+func MsgSteamStartingSilent() string {
+	return "Steam is not running. Starting it in the background ..."
+}
+func MsgSteamEnded() string { return "Steam has ended." }
+func MsgSteamRunGame(appid int, name string) string {
+	return fmt.Sprintf("Starting %s (%d) ...", name, appid)
+}
+func MsgSteamApplaunch(appid int) string {
+	return fmt.Sprintf("The game exe is not known. Asking Steam to start app %d ...", appid)
+}
+func MsgSteamAnticheat(kind string) string {
+	return "warning: this game uses anti-cheat (" + kind + "). It may not start under Wine, and online play may be blocked."
+}
+func MsgSteamStopping() string   { return "Stopping Steam ..." }
+func MsgSteamNotRunning() string { return "Steam is not running." }
+func MsgSteamStopForce() string {
+	return "Steam did not stop in time. Closing all programs in the Steam prefix, also running games ..."
+}
+func MsgSteamNotReady(wait time.Duration) string {
+	return fmt.Sprintf("warning: Steam is not ready after %s. Starting the game anyway; it may not find Steam.", wait)
+}
+func MsgSteamSetupWaitTimeout(wait time.Duration) string {
+	return fmt.Sprintf("Steam setup: programs of the installer still run after %s. Going on without them.", wait)
+}
+func MsgSteamAppRemoved(app string) string { return "Removed the Mac app " + app }
+func MsgSteamAppRemoveFailed(app string, err error) string {
+	return "warning: could not remove the Mac app " + app + ": " + err.Error()
+}
+func MsgSteamAppForeignKept(app string) string {
+	return "note: " + app + " was not created by windoof. It was left as it is."
+}
+func MsgSteamSyncFlushTimeout() string {
+	return "Steam sync: Wine did not save the registry in time. The backup may miss the newest changes."
+}
+
+// Mac app bundle.
+var (
+	ErrMacAppForeign  = errors.New("an app that windoof did not create is already there; it was not changed")
+	ErrMacAppBadName  = errors.New("the app name is not valid")
+	ErrMacAppBadEnv   = errors.New("the variable name for the app is not valid")
+	ErrMacAppCodesign = errors.New("could not sign the app")
+	ErrMacAppRestore  = errors.New("could not put the old app back")
+)
+
+// Steam commands.
+const (
+	MsgSteamListHeader    = "APPID\tNAME\tFIX\tSTART\tNOTE"
+	MsgSteamListEmpty     = "No installed Steam games found."
+	MsgSteamStartSteam    = "steam"
+	MsgSteamStartRun      = "windoof steam run"
+	MsgSteamChangesHeader = "Last fix changes:"
+)
+
+func MsgSteamNoteAnticheat(kind string) string { return "anti-cheat (" + kind + "), may not run" }
+
+// MsgSteamNoteHeld is the NOTE of a fix that `windoof upgrade steam
+// --rollback` undid. Sync applies it again only in a newer revision.
+func MsgSteamNoteHeld(rev int) string {
+	return fmt.Sprintf("revision %d undone by rollback; waits for a newer one", rev)
+}
+
+// MsgSteamNoteD3DMetal is the NOTE of a fix that asks for D3DMetal.
+const MsgSteamNoteD3DMetal = "d3dmetal is not supported in the Steam prefix"
+
+// MsgSteamListFix is the FIX column: the fix ID, the applied revision (0:
+// not applied yet) and the revision in the index.
+func MsgSteamListFix(id string, applied, rev int) string {
+	return fmt.Sprintf("%s r%d/%d", id, applied, rev)
+}
+
+// MsgSteamD3DMetalWarn is printed when a game's fix asks for D3DMetal.
+func MsgSteamD3DMetalWarn(appid int, name, fixID string) string {
+	return fmt.Sprintf("warning: fix %s of %s (%d) asks for d3dmetal. The Steam prefix does not support it; the game uses the graphics of the Steam profile.", fixID, name, appid)
+}
+func MsgSteamChange(at time.Time, appid int, fixID string, from, to int) string {
+	return fmt.Sprintf("%s  app %d: fix %s, revision %d -> %d", at.Local().Format("2006-01-02 15:04"), appid, fixID, from, to)
+}
+func MsgSteamSynced(games, withFix int) string {
+	return fmt.Sprintf("Sync done: %d installed games, %d with a fix.", games, withFix)
+}
+func MsgSteamAppCreated(app string) string { return "Created the Mac app " + app }
+func MsgSteamAppSignWarn(err error) string {
+	return "warning: " + err.Error() + ". The app may still work; if macOS blocks it, run `windoof steam setup` again."
 }

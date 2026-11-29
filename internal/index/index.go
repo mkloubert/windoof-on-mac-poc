@@ -18,6 +18,7 @@
 package index
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -87,14 +88,51 @@ type DepManifest struct {
 	Args       []string
 }
 
+// SteamManifest is the [steam] table: how Steam is installed and started.
+type SteamManifest struct {
+	SetupURL       string   `toml:"setup_url"`
+	SetupSHA256    string   `toml:"setup_sha256"`
+	SetupArgs      []string `toml:"setup_args"`
+	WindowsVersion string   `toml:"windows_version"`
+	// Args are the Steam start flags. They are read live from the index.
+	Args     []string         `toml:"args"`
+	Registry []fixes.RegValue `toml:"registry"`
+	// Revision covers Registry and WindowsVersion, like the revision of a fix.
+	Revision int `toml:"revision"`
+}
+
+// ProfileFilter limits the prefix DLLs (base names, for example "d3d9.dll")
+// and overrides (for example "d3d9") of one component in a profile. A nil
+// list means all of them.
+type ProfileFilter struct {
+	PrefixDLLs []string `json:"prefix_dlls"`
+	Overrides  []string `json:"overrides"`
+}
+
+// ProfileManifest is one [[profile]]: a named set of graphics components
+// that are used together, with optional filters per component. In TOML, the
+// filter of a component is a table named after the component.
+type ProfileManifest struct {
+	Name       string
+	Components []string
+	Filters    map[string]ProfileFilter
+}
+
 // Index is the loaded index.
 type Index struct {
 	Version    int
 	Runtimes   []RuntimeManifest   `toml:"runtime"`
 	Components []ComponentManifest `toml:"component"`
 	DepList    []DepManifest       `toml:"dep"`
+	Steam      *SteamManifest      `toml:"steam"`
+	Profiles   []ProfileManifest   `toml:"-"`
 	Dir        string              `toml:"-"`
 	Fixes      *fixes.DB           `toml:"-"`
+}
+
+// rawIndex is used to decode [[profile]], whose keys depend on the data.
+type rawIndex struct {
+	Profiles []map[string]any `toml:"profile"`
 }
 
 var (
@@ -197,6 +235,105 @@ func checkDep(d DepManifest) error {
 	return nil
 }
 
+func checkSteam(s SteamManifest) error {
+	what := ui.IndexWhatSteam()
+	if !strings.HasPrefix(s.SetupURL, "https://") {
+		return ui.ErrIndexSteamURL(what, s.SetupURL)
+	}
+	if s.Revision < 0 {
+		return ui.ErrIndexRevision(what, s.Revision)
+	}
+	if err := checkSHA(what, s.SetupSHA256); err != nil {
+		return err
+	}
+	if !fixes.KnownWindowsVersion(s.WindowsVersion) {
+		return ui.ErrIndexWindowsVersion(what, s.WindowsVersion)
+	}
+	for _, r := range s.Registry {
+		if err := fixes.CheckRegValue(r); err != nil {
+			return ui.ErrIndexFile(what, err)
+		}
+	}
+	return nil
+}
+
+// stringList converts a decoded TOML array to a list of strings.
+func stringList(v any) ([]string, bool) {
+	arr, ok := v.([]any)
+	if !ok {
+		return nil, false
+	}
+	out := make([]string, 0, len(arr))
+	for _, e := range arr {
+		s, ok := e.(string)
+		if !ok {
+			return nil, false
+		}
+		out = append(out, s)
+	}
+	return out, true
+}
+
+// parseProfile turns one decoded [[profile]] table into a manifest and
+// checks it against the components of the index.
+func parseProfile(raw map[string]any, comps []ComponentManifest) (ProfileManifest, error) {
+	name, _ := raw["name"].(string)
+	what := ui.IndexWhatProfile(name)
+	if err := checkName(what, name); err != nil {
+		return ProfileManifest{}, err
+	}
+	p := ProfileManifest{Name: name}
+	list, ok := stringList(raw["components"])
+	if !ok || len(list) == 0 {
+		return ProfileManifest{}, ui.ErrIndexProfileEmpty(what)
+	}
+	for _, c := range list {
+		if !slices.ContainsFunc(comps, func(m ComponentManifest) bool { return m.Name == c }) || slices.Contains(p.Components, c) {
+			return ProfileManifest{}, ui.ErrIndexProfileComponent(what, c)
+		}
+		// A prefix pins the default version of every member.
+		if !slices.ContainsFunc(comps, func(m ComponentManifest) bool { return m.Name == c && m.Default }) {
+			return ProfileManifest{}, ui.ErrIndexProfileNoDefault(what, c)
+		}
+		p.Components = append(p.Components, c)
+	}
+	for _, key := range slices.Sorted(maps.Keys(raw)) {
+		if key == "name" || key == "components" {
+			continue
+		}
+		table, ok := raw[key].(map[string]any)
+		if !ok || !slices.Contains(p.Components, key) {
+			return ProfileManifest{}, ui.ErrIndexProfileKey(what, key)
+		}
+		var f ProfileFilter
+		for fk, fv := range table {
+			l, ok := stringList(fv)
+			if !ok {
+				return ProfileManifest{}, ui.ErrIndexProfileFilter(what, key, fk)
+			}
+			switch fk {
+			case "prefix_dlls":
+				for _, dll := range l {
+					// Base names only: no folders.
+					if !nameRe.MatchString(dll) {
+						return ProfileManifest{}, ui.ErrIndexProfileDLL(what, key, dll)
+					}
+				}
+				f.PrefixDLLs = l
+			case "overrides":
+				f.Overrides = l
+			default:
+				return ProfileManifest{}, ui.ErrIndexProfileFilter(what, key, fk)
+			}
+		}
+		if p.Filters == nil {
+			p.Filters = map[string]ProfileFilter{}
+		}
+		p.Filters[key] = f
+	}
+	return p, nil
+}
+
 // keepValid removes the entries that check rejects and collects its errors.
 func keepValid[T any](list []T, check func(T) error, errs *[]error) []T {
 	return slices.DeleteFunc(list, func(v T) bool {
@@ -225,8 +362,12 @@ func load(dir, localFixesDir string) (idx *Index, fatal error, errs []error) {
 	idx = &Index{Dir: dir}
 	path := filepath.Join(dir, "index.toml")
 	data, err := os.ReadFile(path)
+	var raw rawIndex
 	if err == nil {
 		err = toml.Unmarshal(data, idx)
+	}
+	if err == nil {
+		err = toml.Unmarshal(data, &raw)
 	}
 	if err != nil {
 		idx = &Index{Dir: dir}
@@ -236,6 +377,25 @@ func load(dir, localFixesDir string) (idx *Index, fatal error, errs []error) {
 	idx.Runtimes = keepValid(idx.Runtimes, checkRuntime, &errs)
 	idx.Components = keepValid(idx.Components, checkComponent, &errs)
 	idx.DepList = keepValid(idx.DepList, checkDep, &errs)
+	if idx.Steam != nil {
+		if err := checkSteam(*idx.Steam); err != nil {
+			errs = append(errs, err)
+			idx.Steam = nil
+		}
+	}
+	for _, rp := range raw.Profiles {
+		p, err := parseProfile(rp, idx.Components)
+		if err == nil {
+			if _, dup := idx.Profile(p.Name); dup {
+				err = ui.ErrIndexProfileDup(ui.IndexWhatProfile(p.Name))
+			}
+		}
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		idx.Profiles = append(idx.Profiles, p)
+	}
 
 	db, ferrs := fixes.Load(filepath.Join(dir, "fixes"), localFixesDir)
 	idx.Fixes = db
@@ -271,6 +431,16 @@ func (i *Index) Component(name, ver string) (ComponentManifest, bool) {
 		}
 	}
 	return ComponentManifest{}, false
+}
+
+// Profile returns the profile with the given name.
+func (i *Index) Profile(name string) (ProfileManifest, bool) {
+	for _, p := range i.Profiles {
+		if p.Name == name {
+			return p, true
+		}
+	}
+	return ProfileManifest{}, false
 }
 
 // Deps returns all manifests of a verb in file order.

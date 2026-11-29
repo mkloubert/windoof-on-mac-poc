@@ -19,6 +19,8 @@ package deps
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"io"
 	"net/url"
 	"os"
@@ -27,6 +29,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/mkloubert/windoof-on-mac-poc/internal/download"
 	"github.com/mkloubert/windoof-on-mac-poc/internal/index"
@@ -41,9 +44,21 @@ type Installer struct {
 	Fetcher  download.Fetcher
 	LookPath func(string) (string, error) // defaults to exec.LookPath
 	TmpDir   string                       // defaults to os.TempDir()
+	// ServerWait bounds the `wineserver -w` after an install (0: wait
+	// until all Wine programs in the prefix have ended). In a prefix where
+	// Steam runs, the wait would last until Steam ends. After the time is
+	// up, the install counts as done: the installer itself has ended well.
+	ServerWait time.Duration
 }
 
-var _ prefix.DepInstaller = Installer{}
+var _ prefix.BoundedDepInstaller = Installer{}
+
+// WithServerWait returns a copy of in that waits at most d for the Wine
+// programs of an installer.
+func (in Installer) WithServerWait(d time.Duration) prefix.DepInstaller {
+	in.ServerWait = d
+	return in
+}
 
 // Install installs verb into the prefix and records it in st.Deps. It does
 // nothing if the verb is already recorded. The caller saves the state.
@@ -64,10 +79,39 @@ func (in Installer) Install(ctx context.Context, verb string, st *prefix.State, 
 	} else if err := in.winetricks(ctx, verb, w); err != nil {
 		return err
 	}
-	if err := w.Server(ctx, "-w").Run(); err != nil {
-		return ui.ErrDepStep(verb, "wineserver", err)
+	if err := in.waitServer(ctx, verb, w); err != nil {
+		return err
 	}
 	st.Deps = append(st.Deps, verb)
+	return nil
+}
+
+// waitServer waits until the Wine programs of the installer have ended:
+// with no limit, or at most ServerWait. A wait that is cut off is written
+// to the log and is no error.
+func (in Installer) waitServer(ctx context.Context, verb string, w wine.Env) error {
+	if in.ServerWait <= 0 {
+		if err := w.Server(ctx, "-w").Run(); err != nil {
+			return ui.ErrDepStep(verb, "wineserver", err)
+		}
+		return nil
+	}
+	wctx, cancel := context.WithTimeout(ctx, in.ServerWait)
+	defer cancel()
+	cmd := w.Server(wctx, "-w")
+	// With a log that is not a file, Wait would also wait for the output
+	// of children of the killed command.
+	cmd.WaitDelay = time.Second
+	err := cmd.Run()
+	if ctx.Err() == nil && errors.Is(wctx.Err(), context.DeadlineExceeded) {
+		if w.Log != nil {
+			fmt.Fprintln(w.Log, ui.MsgDepServerWaitTimeout(verb, in.ServerWait))
+		}
+		return nil
+	}
+	if err != nil {
+		return ui.ErrDepStep(verb, "wineserver", err)
+	}
 	return nil
 }
 

@@ -389,3 +389,176 @@ func TestUpgradeErrorAfterBackupHintsRollback(t *testing.T) {
 		t.Errorf("error does not name the log: %v", err)
 	}
 }
+
+// newSteamFixture makes a Steam prefix that pinned the profile "steam" with
+// all DLLs of dxvk (no filter), while the index profile now only uses
+// d3d9.dll. system32 holds dxvk's d3d9.dll and d3d11.dll.
+func newSteamFixture(t *testing.T) *fixture {
+	t.Helper()
+	data := tarGz(t, map[string]string{"dxvk/x64/d3d9.dll": "dxvk-d3d9", "dxvk/x64/d3d11.dll": "dxvk-d3d11"})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write(data) }))
+	t.Cleanup(srv.Close)
+	sum := sha256.Sum256(data)
+	db, errs := fixes.Load(t.TempDir(), "")
+	if len(errs) > 0 {
+		t.Fatal(errs)
+	}
+	idx := &index.Index{Fixes: db}
+	idx.Components = append(idx.Components, index.ComponentManifest{
+		Name: "dxvk", Version: "3.2", URL: srv.URL + "/dxvk.tar.gz", SHA256: hex.EncodeToString(sum[:]),
+		Root: "dxvk", Source: "url", Default: true,
+		PrefixDLLs: map[string][]string{"x86_64": {"x64/d3d9.dll", "x64/d3d11.dll"}},
+		Overrides:  []string{"d3d9", "d3d11"},
+	})
+	idx.Profiles = []index.ProfileManifest{{
+		Name: "steam", Components: []string{"dxvk"},
+		Filters: map[string]index.ProfileFilter{"dxvk": {PrefixDLLs: []string{"d3d9.dll"}, Overrides: []string{"d3d9"}}},
+	}}
+	layout := paths.Layout{Root: t.TempDir()}
+	spec := newRuntime(t)
+	g := config.Global{DefaultRuntime: spec}
+	fetcher := download.Fetcher{Client: srv.Client(), CacheDir: layout.Cache()}
+	f := &fixture{t: t, name: "steam", log: filepath.Join(t.TempDir(), "wine.log")}
+	t.Setenv("FAKEWINE_LOG", f.log)
+	t.Setenv("FAKEWINE_EXIT", "")
+	t.Setenv("FAKEWINE_ON_RUN", "")
+	now := time.Date(2026, 11, 28, 10, 0, 0, 0, time.UTC)
+	f.d = launch.Deps{
+		Layout: layout, Global: g, Index: idx,
+		Runtimes: wdruntime.Store{
+			Sources: []wdruntime.Source{wdruntime.PathSource{}},
+			Layout:  layout, Global: g, Index: idx,
+		},
+		Components: component.Store{Layout: layout, Index: idx, Fetcher: fetcher},
+		Prefixes: prefix.Manager{Layout: layout, Version: "test", Now: func() time.Time {
+			now = now.Add(time.Second)
+			return now
+		}},
+		Apps: apps.Registry{Path: layout.Apps()},
+	}
+	ctx := context.Background()
+	st, _, release, err := launch.PrepareCreate(ctx, f.d, f.name, "", prefix.KindSteam, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	release()
+	c, err := f.d.Components.Ensure(ctx, "dxvk", "3.2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := component.InstallPrefixDLLs(f.d.Layout.Prefix(f.name), c, nil); err != nil {
+		t.Fatal(err)
+	}
+	st.Components = map[string]string{"dxvk": "3.2"}
+	st.PinProfile(index.ProfileManifest{Name: "steam", Components: []string{"dxvk"}})
+	if err := f.d.Prefixes.Save(st); err != nil {
+		t.Fatal(err)
+	}
+	// Wine's own d3d11.dll in the runtime.
+	mustWrite(t, filepath.Join(strings.TrimPrefix(spec, "path:"), "lib", "wine", "x86_64-windows", "d3d11.dll"), "builtin-d3d11")
+	return f
+}
+
+func (f *fixture) sys32(name string) string {
+	b, err := os.ReadFile(filepath.Join(f.d.Layout.Prefix(f.name), "drive_c", "windows", "system32", name))
+	if err != nil {
+		return "missing"
+	}
+	return string(b)
+}
+
+func TestUpgradeSteamRepinsProfile(t *testing.T) {
+	f := newSteamFixture(t)
+	sum, err := upgrade.Run(context.Background(), f.d, f.name, upgrade.Options{Components: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := f.state()
+	if got := st.ProfileFilters["dxvk"]; !slices.Equal(got.PrefixDLLs, []string{"d3d9.dll"}) || !slices.Equal(got.Overrides, []string{"d3d9"}) {
+		t.Errorf("filter %+v", got)
+	}
+	if st.Profile != "steam" || !slices.Equal(st.ProfileComponents, []string{"dxvk"}) {
+		t.Errorf("profile %q %v", st.Profile, st.ProfileComponents)
+	}
+	if !strings.Contains(sum, ui.MsgUpgradeProfile("steam")) {
+		t.Errorf("summary %q", sum)
+	}
+	// The dropped DLL is Wine's own again; the kept one stays.
+	if got := f.sys32("d3d11.dll"); got != "builtin-d3d11" {
+		t.Errorf("d3d11.dll %q", got)
+	}
+	if got := f.sys32("d3d9.dll"); got != "dxvk-d3d9" {
+		t.Errorf("d3d9.dll %q", got)
+	}
+
+	if err := f.d.Prefixes.Rollback(f.name); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.state().ProfileFilters["dxvk"]; got.PrefixDLLs != nil || got.Overrides != nil {
+		t.Errorf("filter after rollback %+v", got)
+	}
+	if got := f.sys32("d3d11.dll"); got != "dxvk-d3d11" {
+		t.Errorf("d3d11.dll after rollback %q", got)
+	}
+}
+
+func TestUpgradeSteamKeepsForeignDLL(t *testing.T) {
+	f := newSteamFixture(t)
+	// Not dxvk's file: it is left alone.
+	mustWrite(t, filepath.Join(f.d.Layout.Prefix(f.name), "drive_c", "windows", "system32", "d3d11.dll"), "other-d3d11")
+	if _, err := upgrade.Run(context.Background(), f.d, f.name, upgrade.Options{Components: true}); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.sys32("d3d11.dll"); got != "other-d3d11" {
+		t.Errorf("d3d11.dll %q", got)
+	}
+}
+
+func TestUpgradeSteamProfileGoneKeepsPin(t *testing.T) {
+	f := newSteamFixture(t)
+	f.d.Index.Profiles = nil
+	if _, err := upgrade.Run(context.Background(), f.d, f.name, upgrade.Options{Components: true}); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.state().ProfileFilters["dxvk"]; got.PrefixDLLs != nil {
+		t.Errorf("filter %+v", got)
+	}
+	if got := f.sys32("d3d11.dll"); got != "dxvk-d3d11" {
+		t.Errorf("d3d11.dll %q", got)
+	}
+}
+
+func TestUpgradeSteamNoIndexKeepsPin(t *testing.T) {
+	f := newSteamFixture(t)
+	f.d.Index = nil
+	sum, err := upgrade.Run(context.Background(), f.d, f.name, upgrade.Options{Components: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(sum, ui.MsgUpgradeProfileGone("steam")) || !strings.Contains(sum, ui.MsgUpgradeProfileNoIndex("steam")) {
+		t.Errorf("summary %q", sum)
+	}
+	if got := f.state().ProfileFilters["dxvk"]; got.PrefixDLLs != nil {
+		t.Errorf("filter %+v", got)
+	}
+}
+
+func TestUpgradeSteamFixes(t *testing.T) {
+	f := newSteamFixture(t)
+	// --fixes alone is refused: sync applies the Steam fixes.
+	_, err := upgrade.Run(context.Background(), f.d, f.name, upgrade.Options{Fixes: true})
+	if !errors.Is(err, ui.ErrUpgradeSteamFixes) {
+		t.Fatalf("err %v", err)
+	}
+	if len(f.backups()) != 0 {
+		t.Errorf("backup written: %v", f.backups())
+	}
+	// The default upgrade skips the fixes with a hint.
+	sum, err := upgrade.Run(context.Background(), f.d, f.name, upgrade.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(sum, ui.MsgUpgradeSteamFixes) {
+		t.Errorf("summary %q", sum)
+	}
+}

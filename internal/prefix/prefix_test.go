@@ -24,6 +24,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -258,6 +259,41 @@ func TestApplyStatefulOnce(t *testing.T) {
 	}
 }
 
+// A fix without a revision field (revision 0) is applied only once, like
+// any other revision.
+func TestApplyStatefulRevisionZeroOnce(t *testing.T) {
+	m, _, log := setup(t)
+	rt := testutil.FakeRuntime(t, t.TempDir())
+	dir := m.Layout.Prefix("g")
+	mustWrite(t, filepath.Join(dir, "system.reg"), "")
+	w := wine.Env{Runtime: rt, Prefix: dir}
+	st := &prefix.State{Name: "g"}
+	e := stateful()
+	e.Revision = 0
+	if _, err := prefix.ApplyStateful(context.Background(), st, e, w, nil); err != nil {
+		t.Fatal(err)
+	}
+	if rev, ok := st.AppliedFixes["x"]; !ok || rev != 0 {
+		t.Fatalf("applied %v", st.AppliedFixes)
+	}
+	n := len(testutil.ReadWineLog(t, log))
+	if n == 0 {
+		t.Fatal("first call ran nothing")
+	}
+	pending, err := prefix.ApplyStateful(context.Background(), st, e, w, nil)
+	if err != nil || pending {
+		t.Fatal(pending, err)
+	}
+	if got := len(testutil.ReadWineLog(t, log)); got != n {
+		t.Errorf("second call logged %d new lines", got-n)
+	}
+	// A newer revision is still reported as pending.
+	e.Revision = 1
+	if pending, err := prefix.ApplyStateful(context.Background(), st, e, w, nil); err != nil || !pending {
+		t.Errorf("pending %v, err %v", pending, err)
+	}
+}
+
 func TestApplyStatefulPending(t *testing.T) {
 	m, _, log := setup(t)
 	rt := testutil.FakeRuntime(t, t.TempDir())
@@ -391,6 +427,30 @@ func TestLockIdleFailsWhileRunning(t *testing.T) {
 		t.Fatalf("one program still runs: err %v", err)
 	}
 	done2()
+	unlock, err := m.LockIdle("g")
+	if err != nil {
+		t.Fatal(err)
+	}
+	unlock()
+}
+
+func TestRunningFileLastsInChild(t *testing.T) {
+	m := prefix.Manager{Layout: paths.Layout{Root: t.TempDir()}}
+	f, err := m.RunningFile("g")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A copy of the file (as a child process gets it) keeps the lock after
+	// the first copy is closed.
+	fd, err := syscall.Dup(int(f.Fd()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	if _, err := m.LockIdle("g"); !errors.Is(err, ui.ErrPrefixRunning) {
+		t.Fatalf("the copy should hold the lock: err %v", err)
+	}
+	syscall.Close(fd)
 	unlock, err := m.LockIdle("g")
 	if err != nil {
 		t.Fatal(err)

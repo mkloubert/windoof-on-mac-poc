@@ -43,6 +43,13 @@ func LockFile(path string) (func(), error) { return flock(path, unix.LOCK_EX) }
 // LockFileShared takes a shared lock on path and blocks until it has it.
 func LockFileShared(path string) (func(), error) { return flock(path, unix.LOCK_SH) }
 
+// SharedLockFile takes a shared lock on path, blocks until it has it, and
+// returns the open file. The lock is held until every copy of the file is
+// closed, so a child process that gets the file keeps the lock after this
+// process ends. Never unlock it with flock: that would end the lock for the
+// child, too.
+func SharedLockFile(path string) (*os.File, error) { return lockedFile(path, unix.LOCK_SH) }
+
 // TryLockFile takes an exclusive lock on path without waiting. If someone
 // else holds a lock on path, it returns ErrLocked.
 func TryLockFile(path string) (func(), error) {
@@ -53,7 +60,8 @@ func TryLockFile(path string) (func(), error) {
 	return unlock, err
 }
 
-func flock(path string, how int) (func(), error) {
+// lockedFile opens path (it is created if needed) and locks it with how.
+func lockedFile(path string, how int) (*os.File, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return nil, err
 	}
@@ -69,6 +77,14 @@ func flock(path string, how int) (func(), error) {
 	}
 	if err != nil {
 		f.Close()
+		return nil, err
+	}
+	return f, nil
+}
+
+func flock(path string, how int) (func(), error) {
+	f, err := lockedFile(path, how)
+	if err != nil {
 		return nil, err
 	}
 	return func() {

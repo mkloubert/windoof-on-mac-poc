@@ -48,3 +48,45 @@ Several entries with the same `verb` run in order. Each one downloads `url`
   DirectX redistributable. The file first runs with `unpack_args`, where
   `{dir}` becomes the unpack folder (a Windows path), then `run` (relative to
   that folder) runs with `args`. Example: verb `d3dx9`.
+
+## Graphics profiles (`[[profile]]`)
+
+A profile is a named set of graphics components that are used together,
+with optional filters per component. The Steam prefix uses the profile
+`steam` (since version 10):
+
+```toml
+[[profile]]
+name = "steam"
+components = ["dxmt", "dxvk", "kosmickrisp"]
+dxvk = { prefix_dlls = ["d3d8.dll", "d3d9.dll"], overrides = ["d3d8", "d3d9"] }
+```
+
+- Every name in `components` must be a `[[component]]` of the index with a
+  `default = true` entry.
+- A filter is a table named after a component. `prefix_dlls` (base names)
+  and `overrides` limit what of that component is used. Without a filter,
+  all of its DLLs and overrides are used.
+- A prefix pins the profile when it is set up. A changed profile in a later
+  index only reaches it with `windoof upgrade steam`.
+
+## Steam (`[steam]`)
+
+One table that says how Windows Steam is installed and started:
+
+- `setup_url`, `setup_sha256`: Valve's `SteamSetup.exe`. Valve changes this
+  file sometimes; then `windoof steam setup` stops with a hash error until
+  the SHA-256 here is updated.
+- `setup_args`: the installer args (`["/S"]` is a silent install).
+- `windows_version`: the Windows version of the Steam prefix (`win11`).
+- `args`: the Steam start flags. They are read live from the index (no
+  revision), so a Steam update that breaks the Steam window can be fixed
+  here without a new windoof.
+- `registry`: values set once in the Steam prefix, checked like the registry
+  values of fixes (empty for now).
+- `revision`: raise it when `registry` or `windows_version` change. A newer
+  revision is applied by itself, after a backup.
+
+Fix entries for Steam games match by `[match] steam_appid`. Two more fields
+help with them: `needs_windoof_run = true` (start only with
+`windoof steam run`) and `anticheat = "eac"` or `"battleye"` (a note only).

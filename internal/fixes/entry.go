@@ -28,7 +28,11 @@ type Entry struct {
 	Registry    []RegValue      `toml:"registry"`
 	Notes       string          `toml:"notes"`
 	KnownBroken bool            `toml:"known_broken"`
-	Source      string          `toml:"-"` // "index" or "local"
+	// NeedsWindoofRun says the program must be started by windoof (not by Steam).
+	NeedsWindoofRun bool `toml:"needs_windoof_run"`
+	// Anticheat is "", "eac" or "battleye".
+	Anticheat string `toml:"anticheat"`
+	Source    string `toml:"-"` // "index" or "local"
 }
 
 // Match says which programs an Entry applies to.
@@ -51,4 +55,20 @@ type RegValue struct {
 func (e Entry) Stateless() config.Settings {
 	s := e.Settings
 	return config.Settings{Gfx: s.Gfx, Env: s.Env, DLLOverrides: s.DLLOverrides, Args: s.Args}
+}
+
+// RequiresWindoofRun tells if the program must be started by windoof, because
+// Steam alone cannot apply the settings of this entry. The gfx value never
+// needs it: in the Steam prefix, the components of the Steam profile are
+// always in place (KosmicKrisp too, for vulkan), and `windoof steam run`
+// does not choose another backend. D3DMetal is not supported there at all
+// (see WantsD3DMetal).
+func (e Entry) RequiresWindoofRun() bool {
+	return e.NeedsWindoofRun || len(e.Settings.Env) > 0 || len(e.Settings.Args) > 0
+}
+
+// WantsD3DMetal tells if the entry asks for the D3DMetal backend. The Steam
+// prefix does not support it.
+func (e Entry) WantsD3DMetal() bool {
+	return e.Settings.Gfx != nil && *e.Settings.Gfx == config.D3DMetal
 }

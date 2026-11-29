@@ -758,3 +758,240 @@ func TestRunOtherBackendRestoresOlderVersionDLLs(t *testing.T) {
 		t.Errorf("old dxvk d3d9.dll still there: %v", err)
 	}
 }
+
+func steamProfile(filters map[string]index.ProfileFilter) index.ProfileManifest {
+	return index.ProfileManifest{Name: "steam", Components: []string{"dxmt", "dxvk", "kosmickrisp"}, Filters: filters}
+}
+
+// newSteamPrefix creates the prefix "steam" of kind steam. With pin set, the
+// profile p is pinned in its state.
+func (f *fixture) newSteamPrefix(p index.ProfileManifest, pin bool) {
+	f.t.Helper()
+	// Like the real index: DXMT has no overrides of its own.
+	for i := range f.d.Index.Components {
+		if f.d.Index.Components[i].Name == "dxmt" {
+			f.d.Index.Components[i].Overrides = nil
+		}
+	}
+	f.d.Index.Profiles = []index.ProfileManifest{p}
+	rt, err := f.d.Runtimes.Ensure(context.Background(), f.spec)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	st, err := f.d.Prefixes.Create(context.Background(), "steam", "steam", rt, nil)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	if pin {
+		st.PinProfile(p)
+		if err := f.d.Prefixes.Save(st); err != nil {
+			f.t.Fatal(err)
+		}
+	}
+}
+
+func (f *fixture) sys32(name string) string {
+	return filepath.Join(f.d.Layout.Prefix(name), "drive_c", "windows", "system32")
+}
+
+func readFile(p string) string {
+	b, err := os.ReadFile(p)
+	if err != nil {
+		return "<" + err.Error() + ">"
+	}
+	return string(b)
+}
+
+func TestRunSteamProfile(t *testing.T) {
+	f := newFixture(t)
+	f.newSteamPrefix(steamProfile(map[string]index.ProfileFilter{
+		"dxvk": {PrefixDLLs: []string{"d3d9.dll"}, Overrides: []string{"d3d9"}},
+	}), true)
+	// --gfx does not change the profile of the steam prefix.
+	f.mustRun(launch.Request{Target: f.game, PrefixName: "steam", Gfx: config.WineD3D})
+
+	sys32 := f.sys32("steam")
+	if got := readFile(filepath.Join(sys32, "d3d9.dll")); got != "dxvk-d3d9" {
+		t.Errorf("d3d9.dll: %q", got)
+	}
+	// d3d11.dll is DXMT's, never DXVK's.
+	if got := readFile(filepath.Join(sys32, "d3d11.dll")); got != "dxmt-d3d11" {
+		t.Errorf("d3d11.dll: %q", got)
+	}
+	c := f.last()
+	o := c.Env["WINEDLLOVERRIDES"]
+	if !strings.Contains(o, "d3d9=n,b") || strings.Contains(o, "d3d11") {
+		t.Errorf("WINEDLLOVERRIDES=%q", o)
+	}
+	if !strings.HasSuffix(c.Env["CX_LIBVULKAN"], "/lib/libvulkan.1.dylib") || c.Env["CX_ACTIVE_GRAPHICS_BACKEND"] != "wined3d" || c.Env["VK_DRIVER_FILES"] == "" {
+		t.Errorf("kosmickrisp env missing: %v", c.Env)
+	}
+	// The DXMT overlay was built.
+	if m, _ := filepath.Glob(filepath.Join(f.d.Layout.Overlays(), "*", "lib", "wine", "winemetal.so")); len(m) != 1 {
+		t.Errorf("overlay: %v", m)
+	}
+	st, err := f.d.Prefixes.Load("steam")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Components["dxmt"] != "0.6" || st.Components["dxvk"] != "2.5" || st.Components["kosmickrisp"] != "1.0" {
+		t.Errorf("components %v", st.Components)
+	}
+	if !strings.Contains(f.out.String(), "Backend:  profile steam") {
+		t.Errorf("output %q", f.out.String())
+	}
+}
+
+// The pinned filters stay when the index changes or drops the profile.
+func TestRunSteamProfileFrozen(t *testing.T) {
+	f := newFixture(t)
+	f.newSteamPrefix(steamProfile(map[string]index.ProfileFilter{
+		"dxvk": {PrefixDLLs: []string{"d3d9.dll"}, Overrides: []string{"d3d9"}},
+	}), true)
+	f.d.Index.Profiles = []index.ProfileManifest{steamProfile(nil)} // all of dxvk
+	f.mustRun(launch.Request{Target: f.game, PrefixName: "steam"})
+	if got := readFile(filepath.Join(f.sys32("steam"), "d3d11.dll")); got != "dxmt-d3d11" {
+		t.Errorf("index change: d3d11.dll %q", got)
+	}
+	f.d.Index.Profiles = nil
+	f.mustRun(launch.Request{Target: f.game, PrefixName: "steam"})
+	if o := f.last().Env["WINEDLLOVERRIDES"]; !strings.Contains(o, "d3d9=n,b") || strings.Contains(o, "d3d11") {
+		t.Errorf("no profile in index: WINEDLLOVERRIDES=%q", o)
+	}
+}
+
+// A steam prefix without a pinned profile pins the index profile "steam" on
+// the first run.
+func TestRunSteamPinsProfile(t *testing.T) {
+	f := newFixture(t)
+	f.newSteamPrefix(steamProfile(map[string]index.ProfileFilter{
+		"dxvk": {PrefixDLLs: []string{"d3d9.dll"}, Overrides: []string{"d3d9"}},
+	}), false)
+	f.mustRun(launch.Request{Target: f.game, PrefixName: "steam"})
+	st, err := f.d.Prefixes.Load("steam")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Profile != "steam" || len(st.ProfileFilters) != 3 || !slices.Equal(st.ProfileFilters["dxvk"].Overrides, []string{"d3d9"}) {
+		t.Errorf("state %+v", st)
+	}
+	if !slices.Equal(st.ProfileComponents, []string{"dxmt", "dxvk", "kosmickrisp"}) {
+		t.Errorf("components %v", st.ProfileComponents)
+	}
+	if st.ProfileFilters["dxmt"].PrefixDLLs != nil {
+		t.Errorf("dxmt filter %+v", st.ProfileFilters["dxmt"])
+	}
+}
+
+func TestRunSteamUnknownProfile(t *testing.T) {
+	f := newFixture(t)
+	f.newSteamPrefix(steamProfile(nil), false)
+	f.d.Index.Profiles = nil
+	if _, err := f.run(launch.Request{Target: f.game, PrefixName: "steam"}); err == nil {
+		t.Fatal("expected error")
+	}
+}
+
+// Pinned components that are not in the profile are still undone.
+func TestRunSteamRestoresNonMembers(t *testing.T) {
+	f := newFixture(t)
+	files := map[string]string{"x/x64/d3d12.dll": "extra-d3d12"}
+	data := tarGz(t, files)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write(data) }))
+	t.Cleanup(srv.Close)
+	sum := sha256.Sum256(data)
+	f.d.Index.Components = append(f.d.Index.Components, index.ComponentManifest{
+		Name: "extra", Version: "1", URL: srv.URL + "/x.tar.gz", SHA256: hex.EncodeToString(sum[:]), Root: "x", Source: "url",
+		PrefixDLLs: map[string][]string{"x86_64": {"x64/d3d12.dll"}},
+	})
+	f.newSteamPrefix(steamProfile(nil), true)
+	c, err := f.d.Components.Ensure(context.Background(), "extra", "1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := component.InstallPrefixDLLs(f.d.Layout.Prefix("steam"), c, nil); err != nil {
+		t.Fatal(err)
+	}
+	st, err := f.d.Prefixes.Load("steam")
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.Components["extra"] = "1"
+	if err := f.d.Prefixes.Save(st); err != nil {
+		t.Fatal(err)
+	}
+	f.mustRun(launch.Request{Target: f.game, PrefixName: "steam"})
+	if _, err := os.Stat(filepath.Join(f.sys32("steam"), "d3d12.dll")); !os.IsNotExist(err) {
+		t.Errorf("extra d3d12.dll still there: %v", err)
+	}
+	if got := readFile(filepath.Join(f.sys32("steam"), "d3d9.dll")); got != "dxvk-d3d9" {
+		t.Errorf("member d3d9.dll: %q", got)
+	}
+}
+
+// The components of a profile are set up in the pinned order, so a later
+// component wins when two write the same DLL name.
+func TestRunSteamProfileKeepsOrder(t *testing.T) {
+	f := newFixture(t)
+	// Sorted order (dxmt, dxvk) would give DXVK's d3d11.dll. The profile
+	// lists dxvk first, so DXMT's d3d11.dll must win.
+	p := index.ProfileManifest{Name: "steam", Components: []string{"kosmickrisp", "dxvk", "dxmt"}}
+	f.newSteamPrefix(p, true)
+	st, err := f.d.Prefixes.Load("steam")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(st.ProfileComponents, p.Components) {
+		t.Fatalf("pinned %v", st.ProfileComponents)
+	}
+	f.mustRun(launch.Request{Target: f.game, PrefixName: "steam"})
+	if got := readFile(filepath.Join(f.sys32("steam"), "d3d11.dll")); got != "dxmt-d3d11" {
+		t.Errorf("d3d11.dll: %q", got)
+	}
+	// With the other order, DXVK's file wins.
+	st.ProfileComponents = []string{"dxmt", "dxvk", "kosmickrisp"}
+	if err := f.d.Prefixes.Save(st); err != nil {
+		t.Fatal(err)
+	}
+	f.mustRun(launch.Request{Target: f.game, PrefixName: "steam"})
+	if got := readFile(filepath.Join(f.sys32("steam"), "d3d11.dll")); got != "dxvk-d3d11" {
+		t.Errorf("other order: d3d11.dll %q", got)
+	}
+}
+
+func TestRunSteamKeepsWindowsVersion(t *testing.T) {
+	f := newFixture(t)
+	f.newSteamPrefix(steamProfile(nil), true)
+	fixDir := filepath.Join(t.TempDir(), "fixes")
+	mustWrite(t, filepath.Join(fixDir, "game.toml"), "revision = 1\n[match]\nexe = \"game.exe\"\n[settings]\nwindows_version = \"win7\"\n")
+	db, errs := fixes.Load(fixDir, filepath.Join(t.TempDir(), "local"))
+	if len(errs) != 0 {
+		t.Fatal(errs)
+	}
+	f.d.Index.Fixes = db
+	mustWrite(t, filepath.Join(filepath.Dir(f.game), "windoof.toml"), "windows_version = \"winxp\"\n")
+	before, err := f.d.Prefixes.Load("steam")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Only the calls of the run count, not those of the prefix setup.
+	if err := os.WriteFile(f.log, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	f.mustRun(launch.Request{Target: f.game, PrefixName: "steam"})
+	for _, c := range f.calls() {
+		if len(c.Argv) > 0 && c.Argv[0] == "winecfg" {
+			t.Errorf("winecfg in the Steam prefix: %v", c.Argv)
+		}
+	}
+	st, err := f.d.Prefixes.Load("steam")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.WindowsVersion != before.WindowsVersion || st.AppliedFixes["game"] != 1 {
+		t.Errorf("windows version %q (was %q), applied %v", st.WindowsVersion, before.WindowsVersion, st.AppliedFixes)
+	}
+	if n := strings.Count(f.out.String(), ui.MsgRunSteamWindowsVersion); n != 1 {
+		t.Errorf("%d warnings in %q", n, f.out.String())
+	}
+}

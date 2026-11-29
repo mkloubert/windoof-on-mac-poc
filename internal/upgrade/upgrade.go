@@ -24,6 +24,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -114,8 +115,13 @@ func newVersions(ctx context.Context, d launch.Deps, st prefix.State) (map[strin
 // program runs in the prefix. Before it changes anything, it writes a backup
 // that `Manager.Rollback` can restore. The output of the Wine steps goes to
 // the log of the prefix.
+//
+// In the Steam prefix, `windoof steam sync` applies the fixes: an explicit
+// Fixes is refused there, and the default upgrade skips them. Components
+// also takes the graphics profile of the prefix again from the index.
 func Run(ctx context.Context, d launch.Deps, name string, o Options) (string, error) {
-	if o.Runtime == "" && !o.Components && !o.Fixes {
+	all := o.Runtime == "" && !o.Components && !o.Fixes
+	if all {
 		o.Components, o.Fixes = true, true
 	}
 	if err := prefix.ValidName(name); err != nil {
@@ -138,12 +144,22 @@ func Run(ctx context.Context, d launch.Deps, name string, o Options) (string, er
 	if err != nil {
 		return "", err
 	}
+	steamFixes := false
+	if st.Kind == prefix.KindSteam && o.Fixes {
+		if !all {
+			return "", ui.ErrUpgradeSteamFixes
+		}
+		o.Fixes, steamFixes = false, true
+	}
 	logFile, err := launch.OpenLog(d, name)
 	if err != nil {
 		return "", err
 	}
 	defer logFile.Close()
 	sum, backedUp, err := run(ctx, d, st, o, logFile)
+	if err == nil && steamFixes {
+		sum += "\n" + ui.MsgUpgradeSteamFixes
+	}
 	if err != nil {
 		err = ui.WithLog(err, logFile.Name())
 		if backedUp {
@@ -240,6 +256,13 @@ func run(ctx context.Context, d launch.Deps, st prefix.State, o Options, log io.
 			}
 			st.Components[c] = versions[c]
 		}
+		if st.UsesProfile() && st.Profile != "" {
+			line, err := repinProfile(d, &st, rt.Dir)
+			if err != nil {
+				return "", backedUp, errors.Join(err, d.Prefixes.Save(st))
+			}
+			sum = append(sum, line)
+		}
 	}
 	if o.Fixes {
 		line, err := reapplyFix(ctx, d, &st, w)
@@ -253,6 +276,61 @@ func run(ctx context.Context, d launch.Deps, st prefix.State, o Options, log io.
 		return "", backedUp, err
 	}
 	return strings.Join(sum, "\n"), backedUp, nil
+}
+
+// repinProfile takes the pinned profile of st again from the index: its
+// components and filters. Prefix DLLs that the new filter of a component no
+// longer uses are made Wine's own again (only files that are still the
+// component's own bytes; see component.RestorePrefixDLLs). A profile the
+// index no longer has stays pinned as it is. runtimeDir is the base runtime.
+// It returns a line for the summary. The caller saves st.
+func repinProfile(d launch.Deps, st *prefix.State, runtimeDir string) (string, error) {
+	if d.Index == nil {
+		// Nothing is known about the profile: it stays as it is.
+		return ui.MsgUpgradeProfileNoIndex(st.Profile), nil
+	}
+	p, ok := d.Index.Profile(st.Profile)
+	if !ok {
+		return ui.MsgUpgradeProfileGone(st.Profile), nil
+	}
+	old := st.ProfileFilters
+	st.PinProfile(p)
+	prefixDir := d.Layout.Prefix(st.Name)
+	for _, name := range slices.Sorted(maps.Keys(old)) {
+		next, kept := st.ProfileFilters[name]
+		if !kept {
+			// The next run undoes all DLLs of a component it does not use.
+			continue
+		}
+		for _, c := range d.Components.InstalledVersions(name) {
+			dropped := droppedDLLs(c, old[name].PrefixDLLs, next.PrefixDLLs)
+			if len(dropped) == 0 {
+				continue
+			}
+			if _, err := component.RestorePrefixDLLsOnly(prefixDir, runtimeDir, c, dropped); err != nil {
+				return "", err
+			}
+		}
+	}
+	return ui.MsgUpgradeProfile(st.Profile), nil
+}
+
+// droppedDLLs returns the base names of the prefix DLLs of c that the filter
+// before used and the filter now does not. A nil filter means all DLLs.
+func droppedDLLs(c component.Installed, before, now []string) []string {
+	in := func(list []string, name string) bool {
+		return list == nil || slices.ContainsFunc(list, func(n string) bool { return strings.EqualFold(n, name) })
+	}
+	out := []string{}
+	for _, arch := range []string{"x86_64", "i386"} {
+		for _, rel := range c.Manifest.PrefixDLLs[arch] {
+			name := filepath.Base(rel)
+			if in(before, name) && !in(now, name) && !slices.Contains(out, name) {
+				out = append(out, name)
+			}
+		}
+	}
+	return out
 }
 
 func dllPaths(c component.Installed) []string {

@@ -181,6 +181,9 @@ func backupOrder(a, b string) int {
 // Rollback restores the newest backup completely and deletes it. Files that
 // were absent when the backup was taken are deleted. If there is no backup,
 // it returns ui.ErrNoBackup. The caller holds the prefix lock.
+//
+// In the Steam prefix, a fix revision that the rollback undoes is recorded
+// in State.SteamHeld, so sync applies only a newer revision of it.
 func (m Manager) Rollback(name string) error {
 	if err := ValidName(name); err != nil {
 		return err
@@ -204,6 +207,9 @@ func (m Manager) Rollback(name string) error {
 		return ui.ErrNoBackup
 	}
 	slices.SortFunc(names, backupOrder)
+	// The state before the rollback: in the Steam prefix, the fixes it undoes
+	// are held back, so the next sync does not apply them again.
+	before, beforeErr := m.Load(name)
 	dir := filepath.Join(root, names[len(names)-1])
 	data, err := os.ReadFile(filepath.Join(dir, backupManifest))
 	if err != nil {
@@ -235,6 +241,13 @@ func (m Manager) Rollback(name string) error {
 		}
 		if err := copyBackupFile(filepath.Join(dir, filepath.FromSlash(f.Path)), dst); err != nil {
 			return err
+		}
+	}
+	if beforeErr == nil && before.Kind == KindSteam {
+		if restored, err := m.Load(name); err == nil && restored.holdUndone(before) {
+			if err := m.Save(restored); err != nil {
+				return err
+			}
 		}
 	}
 	return os.RemoveAll(dir)

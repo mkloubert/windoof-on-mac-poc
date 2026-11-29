@@ -26,7 +26,9 @@ import (
 	"github.com/mkloubert/windoof-on-mac-poc/internal/config"
 	"github.com/mkloubert/windoof-on-mac-poc/internal/doctor"
 	"github.com/mkloubert/windoof-on-mac-poc/internal/download"
+	"github.com/mkloubert/windoof-on-mac-poc/internal/launch"
 	"github.com/mkloubert/windoof-on-mac-poc/internal/paths"
+	"github.com/mkloubert/windoof-on-mac-poc/internal/steamapp"
 	"github.com/mkloubert/windoof-on-mac-poc/internal/ui"
 )
 
@@ -54,7 +56,14 @@ func newDoctor() *cobra.Command {
 				Fetcher: download.Fetcher{Client: http.DefaultClient, CacheDir: e.Layout.Cache(), Progress: cmd.ErrOrStderr()},
 			}
 			failed := 0
-			for _, c := range doctor.Run(doctor.NewSystem(), e.Layout, e.Index, newStore(cmd, e), comps) {
+			checks := doctor.Run(doctor.NewSystem(), e.Layout, e.Index, newStore(cmd, e), comps)
+			app, _ := steamAppPath()
+			checks = append(checks, doctor.CheckSteam(e.Layout, doctor.SteamPaths{
+				Prefix: steamapp.PrefixName,
+				Exe:    steamExePath(launch.Deps{Layout: e.Layout}),
+				App:    app,
+			}))
+			for _, c := range checks {
 				fmt.Fprintf(cmd.OutOrStdout(), "%s %s: %s\n", levelSymbols[c.Level], c.Name, c.Detail)
 				if c.Fix != "" {
 					fmt.Fprintf(cmd.OutOrStdout(), "    %s\n", c.Fix)

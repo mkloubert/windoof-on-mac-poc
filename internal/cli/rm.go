@@ -19,14 +19,19 @@ package cli
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/spf13/cobra"
 
 	"github.com/mkloubert/windoof-on-mac-poc/internal/launch"
+	"github.com/mkloubert/windoof-on-mac-poc/internal/macapp"
+	"github.com/mkloubert/windoof-on-mac-poc/internal/prefix"
+	"github.com/mkloubert/windoof-on-mac-poc/internal/steamapp"
 	"github.com/mkloubert/windoof-on-mac-poc/internal/ui"
 )
 
@@ -34,8 +39,13 @@ import (
 // entries and its logs. The prefix lock is held meanwhile. If yes is not set,
 // it asks on in/out first. It returns false if the user said no.
 func removePrefix(ctx context.Context, d launch.Deps, name string, yes bool, in io.Reader, out io.Writer) (bool, error) {
+	steamPrefix := isSteamPrefix(d, name)
 	if !yes {
-		fmt.Fprint(out, ui.PromptConfirmRemove(name))
+		prompt := ui.PromptConfirmRemove(name)
+		if steamPrefix {
+			prompt = ui.MsgRemoveSteamWarning(name)
+		}
+		fmt.Fprint(out, prompt)
 		line, err := readLine(bufio.NewReader(in))
 		if err != nil {
 			line = ""
@@ -66,7 +76,39 @@ func removePrefix(ctx context.Context, d launch.Deps, name string, yes bool, in 
 	if err := os.RemoveAll(d.Layout.Logs(name)); err != nil {
 		return false, err
 	}
+	if steamPrefix {
+		removeSteamApp(out)
+	}
 	return true, nil
+}
+
+// removeSteamApp removes the Mac app of `windoof steam setup`, but only if
+// windoof created it. Problems are only notes: the prefix is gone already.
+func removeSteamApp(out io.Writer) {
+	dir, err := steamAppDir()
+	if err != nil {
+		return
+	}
+	app := filepath.Join(dir, steamAppName+".app")
+	removed, err := macapp.Remove(dir, steamAppName)
+	switch {
+	case errors.Is(err, ui.ErrMacAppForeign):
+		fmt.Fprintln(out, ui.MsgSteamAppForeignKept(app))
+	case err != nil:
+		fmt.Fprintln(out, ui.MsgSteamAppRemoveFailed(app, err))
+	case removed:
+		fmt.Fprintln(out, ui.MsgSteamAppRemoved(app))
+	}
+}
+
+// isSteamPrefix reports whether name is the Steam prefix: by its kind, or by
+// its name if the state cannot be read.
+func isSteamPrefix(d launch.Deps, name string) bool {
+	st, err := d.Prefixes.Load(name)
+	if err != nil {
+		return name == steamapp.PrefixName
+	}
+	return st.Kind == prefix.KindSteam
 }
 
 func newRm() *cobra.Command {

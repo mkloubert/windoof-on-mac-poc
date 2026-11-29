@@ -305,7 +305,7 @@ func dxvk(t *testing.T, a, b string) component.Installed {
 func TestInstallPrefixDLLsIdempotent(t *testing.T) {
 	prefix := t.TempDir()
 	c := dxvk(t, "64", "32")
-	got, err := component.InstallPrefixDLLs(prefix, c)
+	got, err := component.InstallPrefixDLLs(prefix, c, nil)
 	if err != nil || len(got) != 2 {
 		t.Fatalf("got %v %v", got, err)
 	}
@@ -318,14 +318,14 @@ func TestInstallPrefixDLLsIdempotent(t *testing.T) {
 	}
 	old := time.Now().Add(-time.Hour)
 	os.Chtimes(sys32, old, old)
-	if _, err := component.InstallPrefixDLLs(prefix, c); err != nil {
+	if _, err := component.InstallPrefixDLLs(prefix, c, nil); err != nil {
 		t.Fatal(err)
 	}
 	if st, _ := os.Stat(sys32); st.ModTime().Sub(old).Abs() > time.Second {
 		t.Fatal("unchanged file was rewritten")
 	}
 	c2 := dxvk(t, "64-new", "32")
-	if _, err := component.InstallPrefixDLLs(prefix, c2); err != nil {
+	if _, err := component.InstallPrefixDLLs(prefix, c2, nil); err != nil {
 		t.Fatal(err)
 	}
 	if b, _ := os.ReadFile(sys32); string(b) != "64-new" {
@@ -336,7 +336,7 @@ func TestInstallPrefixDLLsIdempotent(t *testing.T) {
 func TestInstallPrefixDLLsRejectsBadPath(t *testing.T) {
 	c := dxvk(t, "a", "b")
 	c.Manifest.PrefixDLLs = map[string][]string{"x86_64": {"../evil.dll"}}
-	if _, err := component.InstallPrefixDLLs(t.TempDir(), c); err == nil {
+	if _, err := component.InstallPrefixDLLs(t.TempDir(), c, nil); err == nil {
 		t.Fatal("expected error")
 	}
 }
@@ -445,5 +445,95 @@ func TestEnsureConcurrentInstallsOnce(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(s.Layout.Component("dxvk", "1"), "a.dll")); err != nil {
 		t.Error(err)
+	}
+}
+
+func TestInstallPrefixDLLsOnly(t *testing.T) {
+	dir := t.TempDir()
+	for _, n := range []string{"x64/d3d8.dll", "x64/d3d9.dll", "x64/d3d11.dll", "x32/d3d9.dll", "x32/d3d11.dll"} {
+		write(t, filepath.Join(dir, n), n)
+	}
+	c := component.Installed{Dir: dir, Manifest: index.ComponentManifest{
+		Name: "dxvk", Version: "3",
+		PrefixDLLs: map[string][]string{
+			"x86_64": {"x64/d3d8.dll", "x64/d3d9.dll", "x64/d3d11.dll"},
+			"i386":   {"x32/d3d9.dll", "x32/d3d11.dll"},
+		},
+	}}
+	prefix := t.TempDir()
+	got, err := component.InstallPrefixDLLs(prefix, c, []string{"D3D9.dll"})
+	if err != nil || len(got) != 2 {
+		t.Fatalf("got %v %v", got, err)
+	}
+	sys32 := filepath.Join(prefix, "drive_c", "windows", "system32")
+	wow := filepath.Join(prefix, "drive_c", "windows", "syswow64")
+	for _, p := range []string{filepath.Join(sys32, "d3d9.dll"), filepath.Join(wow, "d3d9.dll")} {
+		if _, err := os.Stat(p); err != nil {
+			t.Errorf("missing %s", p)
+		}
+	}
+	for _, p := range []string{filepath.Join(sys32, "d3d8.dll"), filepath.Join(sys32, "d3d11.dll"), filepath.Join(wow, "d3d11.dll")} {
+		if _, err := os.Stat(p); err == nil {
+			t.Errorf("not filtered: %s", p)
+		}
+	}
+	// An empty, non-nil list installs nothing.
+	if got, err := component.InstallPrefixDLLs(t.TempDir(), c, []string{}); err != nil || len(got) != 0 {
+		t.Fatalf("empty: %v %v", got, err)
+	}
+	// nil installs all.
+	if got, err := component.InstallPrefixDLLs(t.TempDir(), c, nil); err != nil || len(got) != 5 {
+		t.Fatalf("nil: %v %v", got, err)
+	}
+}
+
+// A profile combines components: only the ones with runtime files change the
+// overlay, so DXVK (prefix DLLs) and KosmicKrisp (env) give the DXMT overlay.
+func TestOverlaySeveralComponents(t *testing.T) {
+	l, rt := fakeRT(t)
+	kk := component.Installed{Dir: t.TempDir(), Manifest: index.ComponentManifest{
+		Name: "kosmickrisp", Version: "1", Env: map[string]string{"VK_DRIVER_FILES": "{dir}/icd.json"},
+	}}
+	out, err := component.Overlay(l, rt, []component.Installed{kk, dxvk(t, "a", "b"), dxmt(t)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.ID != rt.ID+"+dxmt@0.7" {
+		t.Fatalf("id %s", out.ID)
+	}
+	if _, err := os.Stat(filepath.Join(out.Dir, "lib", "wine", "x86_64-unix", "winemetal.so")); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRestorePrefixDLLsOnly(t *testing.T) {
+	dir := t.TempDir()
+	for _, n := range []string{"x64/d3d9.dll", "x64/d3d11.dll"} {
+		write(t, filepath.Join(dir, n), n)
+	}
+	c := component.Installed{Dir: dir, Manifest: index.ComponentManifest{
+		Name: "dxvk", Version: "3",
+		PrefixDLLs: map[string][]string{"x86_64": {"x64/d3d9.dll", "x64/d3d11.dll"}},
+	}}
+	prefix := t.TempDir()
+	if _, err := component.InstallPrefixDLLs(prefix, c, nil); err != nil {
+		t.Fatal(err)
+	}
+	rt := t.TempDir()
+	write(t, filepath.Join(rt, "lib", "wine", "x86_64-windows", "d3d11.dll"), "builtin")
+	got, err := component.RestorePrefixDLLsOnly(prefix, rt, c, []string{"D3D11.dll"})
+	if err != nil || len(got) != 1 {
+		t.Fatalf("got %v %v", got, err)
+	}
+	sys32 := filepath.Join(prefix, "drive_c", "windows", "system32")
+	if b, _ := os.ReadFile(filepath.Join(sys32, "d3d11.dll")); string(b) != "builtin" {
+		t.Errorf("d3d11.dll %q", b)
+	}
+	if b, _ := os.ReadFile(filepath.Join(sys32, "d3d9.dll")); string(b) != "x64/d3d9.dll" {
+		t.Errorf("d3d9.dll %q", b)
+	}
+	// An empty, non-nil list restores nothing.
+	if got, err := component.RestorePrefixDLLsOnly(prefix, rt, c, []string{}); err != nil || len(got) != 0 {
+		t.Fatalf("empty: %v %v", got, err)
 	}
 }

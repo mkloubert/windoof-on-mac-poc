@@ -209,6 +209,13 @@ func Prepare(ctx context.Context, d Deps, prefixName, rtSpec string, kind string
 	return prepare(ctx, d, prefixName, rtSpec, rtSpec, kind, log)
 }
 
+// PrepareCreate is Prepare for a prefix whose runtime must not be checked:
+// create (empty: the default) is used only when the prefix is new, and an
+// existing prefix keeps its runtime.
+func PrepareCreate(ctx context.Context, d Deps, prefixName, create string, kind string, log io.Writer) (prefix.State, runtime.Runtime, func(), error) {
+	return prepare(ctx, d, prefixName, "", create, kind, log)
+}
+
 // prepare is Prepare with two specs: want is checked against an existing
 // prefix, create is used for a new one.
 func prepare(ctx context.Context, d Deps, name, want, create, kind string, log io.Writer) (prefix.State, runtime.Runtime, func(), error) {
@@ -251,6 +258,9 @@ func ensurePrefix(ctx context.Context, d Deps, name, want, create, kind string) 
 	st, err := d.Prefixes.Create(ctx, name, kind, rt, pinned)
 	return st, rt, err
 }
+
+// FileSHA returns the SHA-256 of the file at path as lower-case hex.
+func FileSHA(path string) (string, error) { return fileSHA(path) }
 
 func fileSHA(path string) (string, error) {
 	f, err := os.Open(path)
@@ -363,59 +373,36 @@ func Run(ctx context.Context, d Deps, r Request) (int, error) {
 func setup(ctx context.Context, d Deps, r Request, st *prefix.State, rt runtime.Runtime, tg target,
 	s, user config.Settings, entry fixes.Entry, hasFix bool, info peinfo.Info, logFile *os.File) (*exec.Cmd, error) {
 	prefixDir := d.Layout.Prefix(st.Name)
-	if st.Components == nil {
-		st.Components = map[string]string{}
-	}
-	avail := func(c string) bool { return st.Components[c] != "" || d.Components.Available(c, "") }
-	choice, err := backend.Choose(*s.Gfx, tg.path, rt.Caps, avail)
-	if err != nil {
-		return nil, err
-	}
-	var comps []component.Installed
-	for _, name := range backend.Components(choice.Backend) {
-		// An empty version installs the index default, which is pinned now.
-		c, err := d.Components.Ensure(ctx, name, st.Components[name])
-		if err != nil {
+	var choice backend.Choice
+	var backendLabel string // for the status output
+	var names []string
+	var filters map[string]index.ProfileFilter // nil: no profile
+	if st.UsesProfile() {
+		// A profile prefix (Steam) does not choose a backend: it always uses
+		// the pinned components of its profile.
+		var err error
+		if filters, err = pinnedProfile(d, st); err != nil {
 			return nil, err
 		}
-		st.Components[name] = c.Manifest.Version
-		comps = append(comps, c)
-	}
-	runRT, err := component.Overlay(d.Layout, rt, comps)
-	if err != nil {
-		return nil, err
-	}
-	// Undo the prefix DLLs of components this run does not use (for example
-	// DXVK's d3d9.dll after switching to wined3d), so they do not stay active.
-	used := map[string]bool{}
-	for _, c := range comps {
-		used[c.Manifest.Name] = true
-	}
-	for _, name := range slices.Sorted(maps.Keys(st.Components)) {
-		if used[name] {
-			continue
+		names = st.ProfileComponents
+		if len(names) == 0 {
+			// Older state files have no ordered list.
+			names = slices.Sorted(maps.Keys(filters))
 		}
-		// All local versions: after `windoof upgrade` the prefix may still
-		// hold the DLLs of an older version than the one pinned now.
-		for _, old := range d.Components.InstalledVersions(name) {
-			// The base runtime, not the overlay: system32 then matches
-			// what Wine itself puts there for the plain runtime.
-			if _, err := component.RestorePrefixDLLs(prefixDir, rt.Dir, old); err != nil {
-				return nil, err
-			}
-		}
-	}
-	overrides := map[string]string{}
-	extra := map[string]string{}
-	for _, c := range comps {
-		// On every run: DXMT and DXVK write the same DLL names.
-		if _, err := component.InstallPrefixDLLs(prefixDir, c); err != nil {
+		backendLabel = ui.MsgRunProfile(st.Profile)
+		choice.Reason = ui.MsgRunProfileReason()
+	} else {
+		avail := func(c string) bool { return st.Components[c] != "" || d.Components.Available(c, "") }
+		var err error
+		if choice, err = backend.Choose(*s.Gfx, tg.path, rt.Caps, avail); err != nil {
 			return nil, err
 		}
-		for _, dll := range c.Manifest.Overrides {
-			overrides[dll] = "n,b"
-		}
-		maps.Copy(extra, component.ExpandEnv(c))
+		names = backend.Components(choice.Backend)
+		backendLabel = string(choice.Backend)
+	}
+	runRT, overrides, extra, err := installComponents(ctx, d, st, rt, names, filters)
+	if err != nil {
+		return nil, err
 	}
 	maps.Copy(overrides, s.DLLOverrides)
 	maps.Copy(extra, s.Env)
@@ -424,6 +411,21 @@ func setup(ctx context.Context, d Deps, r Request, st *prefix.State, rt runtime.
 		w.Arch = "wow64"
 	}
 
+	if st.Kind == prefix.KindSteam {
+		// One Windows version for the whole Steam prefix would change it
+		// for Steam and all games. Sync sets it per game instead.
+		warn := false
+		if hasFix && entry.Settings.WindowsVersion != nil {
+			entry.Settings.WindowsVersion, warn = nil, true
+		}
+		if v := user.WindowsVersion; v != nil {
+			warn = warn || *v != st.WindowsVersion
+			user.WindowsVersion = nil
+		}
+		if warn {
+			fmt.Fprintln(d.out(), ui.MsgRunSteamWindowsVersion)
+		}
+	}
 	var pending bool
 	if hasFix {
 		pending, err = prefix.ApplyStateful(ctx, st, entry, w, d.DepInstaller)
@@ -450,7 +452,7 @@ func setup(ctx context.Context, d Deps, r Request, st *prefix.State, rt runtime.
 	fmt.Fprintln(out, ui.MsgRunRuntime(rt.ID))
 	fmt.Fprintln(out, ui.MsgRunPrefix(st.Name))
 	fmt.Fprintln(out, ui.MsgRunDetected(string(info.Arch), choice.Reason))
-	fmt.Fprintln(out, ui.MsgRunBackend(string(choice.Backend)))
+	fmt.Fprintln(out, ui.MsgRunBackend(backendLabel))
 	fmt.Fprintln(out, ui.MsgRunFixes(fixCount))
 	fmt.Fprintln(out, ui.MsgRunLog(logFile.Name()))
 	if pending {
@@ -478,6 +480,122 @@ func setup(ctx context.Context, d Deps, r Request, st *prefix.State, rt runtime.
 		}
 	}
 	return cmd, nil
+}
+
+// installComponents ensures the components names (pinned versions, the
+// index default if none is pinned yet), builds the runtime overlay, undoes
+// the prefix DLLs of the other components of st and installs the prefix DLLs
+// of these. filters limits the DLLs and overrides per component (nil: all).
+// It returns the runtime to run with, the DLL overrides and the extra env.
+// The caller holds the prefix lock and saves st.
+func installComponents(ctx context.Context, d Deps, st *prefix.State, rt runtime.Runtime, names []string,
+	filters map[string]index.ProfileFilter) (runtime.Runtime, map[string]string, map[string]string, error) {
+	prefixDir := d.Layout.Prefix(st.Name)
+	if st.Components == nil {
+		st.Components = map[string]string{}
+	}
+	var comps []component.Installed
+	for _, name := range names {
+		// An empty version installs the index default, which is pinned now.
+		c, err := d.Components.Ensure(ctx, name, st.Components[name])
+		if err != nil {
+			return runtime.Runtime{}, nil, nil, err
+		}
+		st.Components[name] = c.Manifest.Version
+		comps = append(comps, c)
+	}
+	runRT, err := component.Overlay(d.Layout, rt, comps)
+	if err != nil {
+		return runtime.Runtime{}, nil, nil, err
+	}
+	// Undo the prefix DLLs of components this run does not use (for example
+	// DXVK's d3d9.dll after switching to wined3d), so they do not stay active.
+	used := map[string]bool{}
+	for _, c := range comps {
+		used[c.Manifest.Name] = true
+	}
+	for _, name := range slices.Sorted(maps.Keys(st.Components)) {
+		if used[name] {
+			continue
+		}
+		// All local versions: after `windoof upgrade` the prefix may still
+		// hold the DLLs of an older version than the one pinned now.
+		for _, old := range d.Components.InstalledVersions(name) {
+			// The base runtime, not the overlay: system32 then matches
+			// what Wine itself puts there for the plain runtime.
+			if _, err := component.RestorePrefixDLLs(prefixDir, rt.Dir, old); err != nil {
+				return runtime.Runtime{}, nil, nil, err
+			}
+		}
+	}
+	overrides := map[string]string{}
+	extra := map[string]string{}
+	for _, c := range comps {
+		// nil lists (no profile, or no filter) mean all DLLs and overrides.
+		f := filters[c.Manifest.Name]
+		// On every run: DXMT and DXVK write the same DLL names.
+		if _, err := component.InstallPrefixDLLs(prefixDir, c, f.PrefixDLLs); err != nil {
+			return runtime.Runtime{}, nil, nil, err
+		}
+		for _, dll := range c.Manifest.Overrides {
+			if f.Overrides == nil || slices.Contains(f.Overrides, dll) {
+				overrides[dll] = "n,b"
+			}
+		}
+		maps.Copy(extra, component.ExpandEnv(c))
+	}
+	return runRT, overrides, extra, nil
+}
+
+// ProfileEnv puts the components of the pinned profile of st in place, like
+// a run does, and returns the Wine environment for the prefix. If no profile
+// is pinned yet, it pins the profile of the index. The output of the Wine
+// commands goes to log. The caller holds the prefix lock and saves st.
+func ProfileEnv(ctx context.Context, d Deps, st *prefix.State, rt runtime.Runtime, log io.Writer) (wine.Env, error) {
+	filters, err := pinnedProfile(d, st)
+	if err != nil {
+		return wine.Env{}, err
+	}
+	names := st.ProfileComponents
+	if len(names) == 0 {
+		names = slices.Sorted(maps.Keys(filters))
+	}
+	runRT, overrides, extra, err := installComponents(ctx, d, st, rt, names, filters)
+	if err != nil {
+		return wine.Env{}, err
+	}
+	w := wine.Env{Runtime: runRT, Prefix: d.Layout.Prefix(st.Name), Overrides: overrides, Extra: extra, Log: log}
+	if st.WoW64New {
+		w.Arch = "wow64"
+	}
+	return w, nil
+}
+
+// steamProfile is the profile a steam prefix uses when none is pinned yet.
+const steamProfile = "steam"
+
+// pinnedProfile returns the pinned profile filters of st, one per component.
+// If none are pinned yet, it pins the profile of the index now (the caller
+// saves the state). An index that changed or dropped the profile later does
+// not change a pinned one.
+func pinnedProfile(d Deps, st *prefix.State) (map[string]index.ProfileFilter, error) {
+	if len(st.ProfileFilters) > 0 {
+		return st.ProfileFilters, nil
+	}
+	name := st.Profile
+	if name == "" {
+		name = steamProfile
+	}
+	var p index.ProfileManifest
+	ok := false
+	if d.Index != nil {
+		p, ok = d.Index.Profile(name)
+	}
+	if !ok {
+		return nil, ui.ErrProfileUnknown(name)
+	}
+	st.PinProfile(p)
+	return st.ProfileFilters, nil
 }
 
 // OpenLog opens a new log file in logs/<name>/ of the data directory. All

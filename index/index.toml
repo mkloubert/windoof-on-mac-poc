@@ -12,7 +12,7 @@
 #
 # Raise `version` by one each time you publish a new index.
 
-version = 9
+version = 10
 
 # ---------------------------------------------------------------------------
 # Runtimes (Wine builds)
@@ -229,6 +229,39 @@ version = "gptk"
 source = "user-gptk"
 root = "redist/lib"
 default = true
+
+# ---------------------------------------------------------------------------
+# Graphics profiles
+# ---------------------------------------------------------------------------
+
+# The combined profile of the shared Steam prefix (`windoof steam setup`).
+# D3D10/11 go to DXMT (builtin overlay), D3D8/9 go to DXVK (native) and
+# Vulkan goes to KosmicKrisp. A prefix pins the profile at setup; only
+# `windoof upgrade steam` changes it.
+[[profile]]
+name = "steam"
+components = ["dxmt", "dxvk", "kosmickrisp"]
+# Only these prefix DLLs and overrides of dxvk are used in this profile.
+dxvk = { prefix_dlls = ["d3d8.dll", "d3d9.dll"], overrides = ["d3d8", "d3d9"] }
+
+# ---------------------------------------------------------------------------
+# Steam (`windoof steam setup`)
+# ---------------------------------------------------------------------------
+
+# Valve's Windows Steam installer (NSIS, signed by Valve). Valve changes this
+# file sometimes; then the SHA-256 here must be updated.
+# `args` are the Steam start flags. They are read live from the index, so a
+# Steam update that breaks the UI can be fixed here without a code change.
+# -cef-disable-gpu: Steam's UI renders on the CPU.
+# `registry` and `windows_version` are applied once per `revision`.
+[steam]
+setup_url = "https://cdn.cloudflare.steamstatic.com/client/installer/SteamSetup.exe"
+setup_sha256 = "7d3654531c32d941b8cae81c4137fc542172bfa9635f169cb392f245a0a12bcb"
+setup_args = ["/S"]
+windows_version = "win11"
+args = ["-cef-disable-gpu"]
+registry = []
+revision = 1
 
 # ---------------------------------------------------------------------------
 # Dependencies (`windoof deps <name> <verb>`)

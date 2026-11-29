@@ -30,6 +30,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mkloubert/windoof-on-mac-poc/internal/deps"
 	"github.com/mkloubert/windoof-on-mac-poc/internal/download"
@@ -364,5 +365,57 @@ func TestInstallerSuccessExitCodes(t *testing.T) {
 		if (err == nil) != ok {
 			t.Errorf("exit %s: err %v", code, err)
 		}
+	}
+}
+
+func TestInstallBoundedServerWait(t *testing.T) {
+	f := newFixture(t, nil)
+	url, sha := f.serve("/d3dx9.exe", []byte("exe"))
+	f.inst.Index.DepList = []index.DepManifest{{Verb: "d3dx9", URL: url, SHA256: sha, Kind: "exe"}}
+	// Steam runs: `wineserver -w` does not end.
+	t.Setenv("FAKEWINE_ON_SERVER", `[ "$1" = -w ] && sleep 3`)
+	var log bytes.Buffer
+	w := f.w
+	w.Log = &log
+	inst := f.inst.WithServerWait(100 * time.Millisecond)
+	st := &prefix.State{}
+	start := time.Now()
+	if err := inst.Install(context.Background(), "d3dx9", st, w); err != nil {
+		t.Fatal(err)
+	}
+	if time.Since(start) > 2*time.Second {
+		t.Error("install did not stop waiting")
+	}
+	if !slices.Equal(st.Deps, []string{"d3dx9"}) {
+		t.Errorf("deps %v", st.Deps)
+	}
+	if !strings.Contains(log.String(), ui.MsgDepServerWaitTimeout("d3dx9", 100*time.Millisecond)) {
+		t.Errorf("log %q", log.String())
+	}
+}
+
+func TestInstallBoundedWaitFailedInstaller(t *testing.T) {
+	f := newFixture(t, nil)
+	url, sha := f.serve("/d3dx9.exe", []byte("exe"))
+	f.inst.Index.DepList = []index.DepManifest{{Verb: "d3dx9", URL: url, SHA256: sha, Kind: "exe"}}
+	t.Setenv("FAKEWINE_EXE_EXIT", "2")
+	st := &prefix.State{}
+	if err := f.inst.WithServerWait(100*time.Millisecond).Install(context.Background(), "d3dx9", st, f.w); err == nil || len(st.Deps) != 0 {
+		t.Errorf("err %v deps %v", err, st.Deps)
+	}
+}
+
+func TestInstallUnboundedWaitByDefault(t *testing.T) {
+	f := newFixture(t, nil)
+	url, sha := f.serve("/d3dx9.exe", []byte("exe"))
+	f.inst.Index.DepList = []index.DepManifest{{Verb: "d3dx9", URL: url, SHA256: sha, Kind: "exe"}}
+	// Without a bound, the install waits for wineserver -w to end.
+	t.Setenv("FAKEWINE_ON_SERVER", `[ "$1" = -w ] && sleep 0.3`)
+	start := time.Now()
+	if err := f.inst.Install(context.Background(), "d3dx9", &prefix.State{}, f.w); err != nil {
+		t.Fatal(err)
+	}
+	if time.Since(start) < 300*time.Millisecond {
+		t.Error("install did not wait for wineserver")
 	}
 }

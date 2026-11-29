@@ -205,9 +205,9 @@ A repo `windoof-index`, kept by the project, contains: runtime manifests (URL, S
 - Exception: the local-path source (`--runtime path:/…`) and `fixes/local/` bypass the index on purpose.
 - `windoof fixes update` updates the whole index.
 
-### 6.13 Phase 2 – Steam (outline only)
+### 6.13 Phase 2 – Steam
 
-One shared, permanent prefix `steam`. `windoof steam install` downloads and installs the Windows Steam client. `windoof steam run <appid>` starts `steam.exe -applaunch <appid>`. The fix DB is matched by AppID, and the graphics backend by the installed game exe in `steamapps/common/…`. A detailed design will follow in a separate document.
+See the Steam design: `2026-11-30-steam-design.md`.
 
 ## 7. Left to the Builder
 

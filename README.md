@@ -55,6 +55,7 @@ windoof run x                     # start the installed app
 - `upgrade <name>`: upgrade the runtime, components or fixes of a prefix, with a backup (`--rollback` restores it)
 - `runtime list|install|use|rm`: manage Wine runtimes
 - `fixes update`: update the index and the fix database
+- `steam setup|open|list|run|sync|stop`: Windows Steam in the shared prefix `steam` (see "Steam" below)
 
 ## Notes
 
@@ -78,6 +79,79 @@ To force the old backend for one game, put this in its `windoof.toml`:
 ```toml
 gfx = "wined3d"
 ```
+
+## Steam
+
+windoof can run the Windows Steam client in one shared prefix named `steam`. You open Steam, see your library, click "Play", and the game runs. Fixes and graphics layers are set up for you.
+
+**Status:** this is new. It is built and tested with a fake Wine on Linux only. It has not been tested on a real Mac yet, so it is not known whether Steam's window and games work there.
+
+### Set up
+
+```sh
+windoof steam setup
+```
+
+This creates the prefix `steam` and installs the graphics layers of the `steam` profile. It then downloads Valve's `SteamSetup.exe` (checked against the SHA-256 in the index) and installs Steam. It also creates the Mac app `~/Applications/Steam (windoof).app`, which you can put in the Dock or find with Spotlight. If `WINDOOF_HOME` is set during `setup`, the app uses the same data folder. Run `setup` again to repair Steam. It never deletes your games.
+
+### Play
+
+Open **Steam (windoof)** (or run `windoof steam open`). Log in, install games and click "Play", as with Steam on Linux.
+
+You type your password and Steam Guard codes only into Steam itself. windoof never asks for them and never stores them.
+
+### What happens by itself
+
+- **Graphics:** the `steam` prefix uses one fixed profile for all games. Direct3D 10 and 11 go to DXMT, Direct3D 8 and 9 go to DXVK, and Vulkan goes to KosmicKrisp. Most games need no setting.
+- **Fixes by AppID:** before Steam starts, and every few seconds while it runs, windoof looks at the installed games. It applies their fixes once: per-game DLL overrides and Windows version (as Wine "AppDefaults" for the game's exe), registry values and dependencies. A game that is still downloading is skipped until it is done.
+- **Newer fixes:** when the index brings a newer revision of a fix, it is applied by itself, after a backup. The game's old per-game values (AppDefaults) are removed first. `windoof steam list` shows the last changes. `windoof upgrade steam --rollback` undoes the last one.
+- **After a rollback:** the fix revision that the rollback undid is held back. Sync does not apply it again. When the index brings a newer revision of that fix, the hold ends and the new revision is applied. `windoof steam list` shows held fixes in the NOTE column.
+- **Dependencies while Steam runs:** windoof waits for an installer of a dependency, but not for Steam. If programs still run in the prefix after the installer ended, windoof waits at most 20 seconds and then goes on.
+
+### Commands
+
+- `windoof steam list`: the installed games with AppID, name, fix, how to start them, and notes. Then the last fix changes. The FIX column shows `<fix id> r<applied>/<index>`: the revision that is applied for this game (`r0`: not yet) and the revision in the index. So you see when a fix is still waiting to be applied.
+- `windoof steam run <appid|name> [-- args...]`: start a game directly with all windoof fixes. Steam is started in the background if it does not run. A name matches any part of the game name (case does not matter). The game's exit code is passed through. If windoof does not know the game's exe, it asks Steam to start the game (`steam.exe -applaunch <appid>`). Then the exit code is the one of `steam.exe`, not the one of the game.
+- `windoof steam sync`: apply the fixes of all installed games now.
+- `windoof steam stop`: quit Steam. Programs that are still running are closed after a while. It works offline: it does not load the index.
+
+### Games that need `windoof steam run`
+
+Steam starts games itself, so windoof cannot add environment variables or start arguments then. A game must be started with `windoof steam run` when its fix sets `env` or `args`, or sets `needs_windoof_run = true`. The START column of `windoof steam list` says `windoof steam run` for these games.
+
+`gfx` never needs `windoof steam run`. The components of the `steam` profile are always in place, KosmicKrisp too, so `gfx = "vulkan"` works when Steam starts the game. `wined3d` and `dxvk` become per-game DLL overrides. `windoof steam run` does not choose another backend either: it always uses the `steam` profile and ignores `gfx`.
+
+`gfx = "d3dmetal"` is not supported in the `steam` prefix. The game runs with the `steam` profile. `windoof steam list` says so in the NOTE column, and `windoof steam sync` and `windoof steam run` print a warning.
+
+A fix's `windows_version` is set per game (AppDefaults) by sync. `windoof run --prefix steam <exe>` never changes the Windows version of the whole Steam prefix; it prints a warning instead.
+
+### Anti-cheat
+
+Games with EasyAntiCheat or BattlEye almost never run under Wine on macOS. A fix can mark them with `anticheat = "eac"` or `"battleye"`. `list` and `run` then show a note. windoof does not block these games.
+
+### Your own fixes for Steam games
+
+Put a fix in `fixes/local/<name>.toml` in the data directory and match the game by its AppID:
+
+```toml
+id = "my-steam-game"
+revision = 1
+
+[match]
+steam_appid = 123456
+
+[settings]
+gfx = "wined3d"
+```
+
+Do not put a `windoof.toml` into a game folder: Steam may remove it when it checks the game files.
+
+### Updates and removing
+
+- `windoof upgrade steam` keeps the usual backup (state and registry files). It also takes the `steam` profile again from the index. Game folders and saves are not copied. Steam Cloud keeps your cloud saves.
+- `windoof upgrade steam --fixes` is refused. Use `windoof steam sync`.
+- `windoof rm steam` deletes Steam with **all** installed Steam games and their local saves. It asks first (or use `-y`). It also removes `~/Applications/Steam (windoof).app`, but only if windoof created it.
+- `windoof doctor` shows whether Steam is set up. Steam is optional: without a Steam prefix the check is OK. It warns only about a Steam setup that is broken or not complete.
 
 ## Configuration
 

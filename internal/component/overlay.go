@@ -205,8 +205,10 @@ func copyTree(src, dst string) error {
 
 // InstallPrefixDLLs copies the prefix DLLs of c into the prefix: x86_64 files
 // go to system32 and i386 files to syswow64. A file is written only if its
-// content differs. It returns all target paths.
-func InstallPrefixDLLs(prefixDir string, c Installed) ([]string, error) {
+// content differs. only, when not nil, limits the files to these base names
+// (for example "d3d9.dll", case does not matter); nil means all files. It
+// returns all target paths.
+func InstallPrefixDLLs(prefixDir string, c Installed, only []string) ([]string, error) {
 	targets := map[string]string{
 		"x86_64": filepath.Join(prefixDir, "drive_c", "windows", "system32"),
 		"i386":   filepath.Join(prefixDir, "drive_c", "windows", "syswow64"),
@@ -216,6 +218,9 @@ func InstallPrefixDLLs(prefixDir string, c Installed) ([]string, error) {
 		for _, rel := range c.Manifest.PrefixDLLs[arch] {
 			if err := safeRel(rel); err != nil {
 				return out, err
+			}
+			if only != nil && !slices.ContainsFunc(only, func(n string) bool { return strings.EqualFold(n, filepath.Base(rel)) }) {
+				continue
 			}
 			dst := filepath.Join(targets[arch], filepath.Base(rel))
 			if err := os.MkdirAll(targets[arch], 0o755); err != nil {
@@ -244,6 +249,13 @@ var prefixArchDirs = map[string]struct{ prefix, builtin string }{
 // differ from c's file (for example ones the user put there) are left alone.
 // It returns the paths it changed.
 func RestorePrefixDLLs(prefixDir, runtimeDir string, c Installed) ([]string, error) {
+	return RestorePrefixDLLsOnly(prefixDir, runtimeDir, c, nil)
+}
+
+// RestorePrefixDLLsOnly is RestorePrefixDLLs for some files only: only, when
+// not nil, limits them to these base names (case does not matter), like in
+// InstallPrefixDLLs. nil means all files.
+func RestorePrefixDLLsOnly(prefixDir, runtimeDir string, c Installed, only []string) ([]string, error) {
 	var out []string
 	for _, arch := range []string{"x86_64", "i386"} {
 		dirs := prefixArchDirs[arch]
@@ -252,6 +264,9 @@ func RestorePrefixDLLs(prefixDir, runtimeDir string, c Installed) ([]string, err
 				return out, err
 			}
 			name := filepath.Base(rel)
+			if only != nil && !slices.ContainsFunc(only, func(n string) bool { return strings.EqualFold(n, name) }) {
+				continue
+			}
 			dst := filepath.Join(prefixDir, dirs.prefix, name)
 			have, err := fileHash(dst)
 			if err != nil {

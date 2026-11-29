@@ -27,6 +27,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -435,5 +436,133 @@ run = "a.exe"
 	}
 	if len(idx.DepList) != 1 || idx.DepList[0].Verb != "good" || len(idx.DepList[0].UnpackArgs) != 2 {
 		t.Errorf("deps %+v", idx.DepList)
+	}
+}
+
+const steamSHA = "7d3654531c32d941b8cae81c4137fc542172bfa9635f169cb392f245a0a12bcb"
+
+func steamComponents() string {
+	sha := strings.Repeat("a", 64)
+	var b strings.Builder
+	for _, n := range []string{"dxmt", "dxvk", "kosmickrisp"} {
+		b.WriteString("[[component]]\nname = \"" + n + "\"\nversion = \"1\"\nsource = \"url\"\nurl = \"u\"\nsha256 = \"" + sha + "\"\ndefault = true\n")
+	}
+	return b.String()
+}
+
+const goodSteam = `
+[steam]
+setup_url = "https://cdn.cloudflare.steamstatic.com/client/installer/SteamSetup.exe"
+setup_sha256 = "` + steamSHA + `"
+setup_args = ["/S"]
+windows_version = "win11"
+args = ["-cef-disable-gpu"]
+revision = 1
+registry = [
+  { key = 'HKEY_CURRENT_USER\Software\Valve\Steam', name = "x", type = "REG_DWORD", value = "0" },
+]
+`
+
+const goodProfile = `
+[[profile]]
+name = "steam"
+components = ["dxmt", "dxvk", "kosmickrisp"]
+dxvk = { prefix_dlls = ["d3d8.dll", "d3d9.dll"], overrides = ["d3d8", "d3d9"] }
+`
+
+func loadString(t *testing.T, data string) (*Index, []error) {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "index.toml"), []byte(data), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return Load(dir, "")
+}
+
+func TestLoadSteamAndProfile(t *testing.T) {
+	idx, errs := loadString(t, "version = 10\n"+steamComponents()+goodSteam+goodProfile)
+	if len(errs) != 0 {
+		t.Fatal(errs)
+	}
+	s := idx.Steam
+	if s == nil || s.SetupSHA256 != steamSHA || !slices.Equal(s.SetupArgs, []string{"/S"}) ||
+		s.WindowsVersion != "win11" || !slices.Equal(s.Args, []string{"-cef-disable-gpu"}) ||
+		s.Revision != 1 || len(s.Registry) != 1 || s.Registry[0].Type != "REG_DWORD" {
+		t.Fatalf("steam %+v", s)
+	}
+	p, ok := idx.Profile("steam")
+	if !ok || !slices.Equal(p.Components, []string{"dxmt", "dxvk", "kosmickrisp"}) {
+		t.Fatalf("profile %+v", p)
+	}
+	f := p.Filters["dxvk"]
+	if len(p.Filters) != 1 || !slices.Equal(f.PrefixDLLs, []string{"d3d8.dll", "d3d9.dll"}) || !slices.Equal(f.Overrides, []string{"d3d8", "d3d9"}) {
+		t.Fatalf("filters %+v", p.Filters)
+	}
+	if _, ok := idx.Profile("nope"); ok {
+		t.Fatal("unknown profile found")
+	}
+
+	// A bad entry is skipped with an error; the rest of the index stays.
+	bad := map[string]string{
+		"bad sha":           strings.Replace(goodSteam, steamSHA, "ABC", 1),
+		"bad version":       strings.Replace(goodSteam, `"win11"`, `"win12"`, 1),
+		"no url":            strings.Replace(goodSteam, `setup_url = "https://cdn.cloudflare.steamstatic.com/client/installer/SteamSetup.exe"`, "", 1),
+		"http url":          strings.Replace(goodSteam, `"https://cdn.`, `"http://cdn.`, 1),
+		"negative revision": strings.Replace(goodSteam, `revision = 1`, `revision = -1`, 1),
+		"autostart key":     strings.Replace(goodSteam, `Software\Valve\Steam`, `Software\Microsoft\Windows\CurrentVersion\Run`, 1),
+		"bracket in key":    strings.Replace(goodSteam, `Software\Valve\Steam`, `Software\[x]`, 1),
+		"bad registry type": strings.Replace(goodSteam, `"REG_DWORD"`, `"REG_BINARY"`, 1),
+	}
+	for name, steam := range bad {
+		idx, errs := loadString(t, "version = 10\n"+steamComponents()+steam+goodProfile)
+		if idx.Steam != nil || len(errs) != 1 {
+			t.Errorf("%s: steam %+v errs %v", name, idx.Steam, errs)
+		}
+		if _, ok := idx.Profile("steam"); !ok {
+			t.Errorf("%s: profile lost", name)
+		}
+	}
+
+	badProfiles := map[string]string{
+		"unknown component":  strings.Replace(goodProfile, `"kosmickrisp"]`, `"kosmickrisp", "nope"]`, 1),
+		"unsafe name":        strings.Replace(goodProfile, `name = "steam"`, `name = "../steam"`, 1),
+		"no components":      strings.Replace(goodProfile, `components = ["dxmt", "dxvk", "kosmickrisp"]`, `components = []`, 1),
+		"filter not listed":  strings.Replace(goodProfile, `components = ["dxmt", "dxvk", "kosmickrisp"]`, `components = ["dxmt", "kosmickrisp"]`, 1),
+		"unknown filter key": strings.Replace(goodProfile, `overrides = ["d3d8", "d3d9"]`, `overrides = ["d3d8"], env = ["x"]`, 1),
+		"filter not a table": strings.Replace(goodProfile, `dxvk = {`, `dxvk = "x"
+x = {`, 1),
+		"bad list":       strings.Replace(goodProfile, `overrides = ["d3d8", "d3d9"]`, `overrides = [1]`, 1),
+		"path in filter": strings.Replace(goodProfile, `"d3d8.dll"`, `"../d3d8.dll"`, 1),
+		"duplicate name": goodProfile + goodProfile,
+		"no default": strings.Replace(goodProfile, `components = ["dxmt", "dxvk", "kosmickrisp"]`, `components = ["dxmt", "dxvk", "kosmickrisp", "nodefault"]`, 1) +
+			"[[component]]\nname = \"nodefault\"\nversion = \"1\"\nsource = \"url\"\nurl = \"u\"\nsha256 = \"" + strings.Repeat("a", 64) + "\"\ndefault = false\n",
+	}
+	for name, prof := range badProfiles {
+		idx, errs := loadString(t, "version = 10\n"+steamComponents()+goodSteam+prof)
+		if len(errs) == 0 {
+			t.Errorf("%s: no error", name)
+		}
+		if name == "no default" && !strings.Contains(errors.Join(errs...).Error(), ui.ErrIndexProfileNoDefault(ui.IndexWhatProfile("steam"), "nodefault").Error()) {
+			t.Errorf("%s: errs %v", name, errs)
+		}
+		if name == "duplicate name" {
+			if len(idx.Profiles) != 1 {
+				t.Errorf("%s: profiles %+v", name, idx.Profiles)
+			}
+			continue
+		}
+		if _, ok := idx.Profile("steam"); ok {
+			t.Errorf("%s: bad profile kept", name)
+		}
+		if idx.Steam == nil {
+			t.Errorf("%s: steam lost", name)
+		}
+	}
+}
+
+func TestLoadWithoutSteam(t *testing.T) {
+	idx, errs := loadString(t, "version = 9\n"+steamComponents())
+	if len(errs) != 0 || idx.Steam != nil || len(idx.Profiles) != 0 {
+		t.Fatalf("idx %+v errs %v", idx, errs)
 	}
 }

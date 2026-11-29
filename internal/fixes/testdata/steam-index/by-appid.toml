@@ -1,0 +1,3 @@
+id = "by-appid"
+[match]
+steam_appid = 32360

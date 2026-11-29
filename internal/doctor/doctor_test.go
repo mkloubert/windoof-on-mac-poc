@@ -29,6 +29,7 @@ import (
 	"github.com/mkloubert/windoof-on-mac-poc/internal/doctor"
 	"github.com/mkloubert/windoof-on-mac-poc/internal/index"
 	"github.com/mkloubert/windoof-on-mac-poc/internal/paths"
+	"github.com/mkloubert/windoof-on-mac-poc/internal/prefix"
 	wdruntime "github.com/mkloubert/windoof-on-mac-poc/internal/runtime"
 	"github.com/mkloubert/windoof-on-mac-poc/internal/ui"
 )
@@ -315,5 +316,70 @@ func TestKosmicKrispNoIndex(t *testing.T) {
 	got := find(t, doctor.Run(goodSystem(), e.layout, nil, e.rts, e.comps), doctor.NameKosmicKrisp)
 	if got.Level != doctor.OK || got.Detail != ui.DoctorKosmicKrispNone {
 		t.Errorf("got %+v", got)
+	}
+}
+
+func TestDoctorSteam(t *testing.T) {
+	e := newEnv(t, false)
+	dir := e.layout.Prefix("steam")
+	sp := doctor.SteamPaths{
+		Prefix: "steam",
+		Exe:    filepath.Join(dir, "drive_c", "Program Files (x86)", "Steam", "steam.exe"),
+		App:    filepath.Join(t.TempDir(), "Applications", "Steam (windoof).app"),
+	}
+	// Not set up: Steam is optional.
+	got := doctor.CheckSteam(e.layout, sp)
+	if got.Name != doctor.NameSteam || got.Level != doctor.OK || got.Detail != ui.DoctorSteamNone || got.Fix != "" {
+		t.Errorf("not set up: %+v", got)
+	}
+	// A prefix "steam" of another kind.
+	m := prefix.Manager{Layout: e.layout, Version: "test"}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Save(prefix.State{Name: "steam", Kind: "app"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := doctor.CheckSteam(e.layout, sp); got.Level != doctor.Warn || got.Fix == ui.DoctorSteamFix {
+		t.Errorf("other kind: %+v", got)
+	}
+	// The prefix is there, but steam.exe is not.
+	if err := m.Save(prefix.State{Name: "steam", Kind: prefix.KindSteam}); err != nil {
+		t.Fatal(err)
+	}
+	if got := doctor.CheckSteam(e.layout, sp); got.Level != doctor.Warn || got.Detail != ui.DoctorSteamNoExe || got.Fix != ui.DoctorSteamFix {
+		t.Errorf("no steam.exe: %+v", got)
+	}
+	// Installed, but the Mac app is missing.
+	writeJSON(t, sp.Exe, "MZ")
+	if got := doctor.CheckSteam(e.layout, sp); got.Level != doctor.Warn || got.Detail != ui.DoctorSteamNoApp || got.Fix != ui.DoctorSteamFix {
+		t.Errorf("no app: %+v", got)
+	}
+	// Installed with the app.
+	if err := os.MkdirAll(filepath.Join(sp.App, "Contents"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := doctor.CheckSteam(e.layout, sp); got.Level != doctor.OK || got.Detail != ui.DoctorSteamOK(sp.App) || got.Fix != "" {
+		t.Errorf("ok: %+v", got)
+	}
+}
+
+func TestDoctorSteamBroken(t *testing.T) {
+	e := newEnv(t, false)
+	dir := e.layout.Prefix("steam")
+	sp := doctor.SteamPaths{Prefix: "steam", Exe: filepath.Join(dir, "steam.exe"), App: filepath.Join(t.TempDir(), "Steam (windoof).app")}
+	// A folder without prefix.json: the setup did not finish.
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := doctor.CheckSteam(e.layout, sp); got.Level != doctor.Warn || got.Detail != ui.DoctorSteamNoState || got.Fix != ui.DoctorSteamFix {
+		t.Errorf("no state: %+v", got)
+	}
+	// A prefix.json that cannot be read.
+	if err := os.WriteFile(filepath.Join(dir, "prefix.json"), []byte("{broken"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := doctor.CheckSteam(e.layout, sp); got.Level != doctor.Warn || !strings.HasPrefix(got.Detail, ui.DoctorSteamBroken(errors.New(""))) || got.Fix != ui.DoctorSteamFix {
+		t.Errorf("broken: %+v", got)
 	}
 }

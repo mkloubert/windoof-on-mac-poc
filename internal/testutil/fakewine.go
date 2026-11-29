@@ -35,9 +35,15 @@ import (
 // If $FAKEWINE_ON_RUN is set and one argument ends in .exe (any case), the
 // script runs it with `sh -c`; the arguments of the call are "$@" there.
 //
+// If $FAKEWINE_ON_SERVER is set, every call of wineserver runs it with
+// `sh -c` (for example to make `wineserver -w` hang).
+//
 // If $FAKEWINE_STDERR is set, every call prints it to stderr. If
 // $FAKEWINE_EXE_EXIT is set, calls with an argument that ends in .exe or .msi
 // exit with it (other calls use $FAKEWINE_EXIT).
+//
+// If $FAKEWINE_REG_DIR is set, `regedit /S Z:\...` copies the imported file
+// to $FAKEWINE_REG_DIR/<n>.reg (n counts from 1).
 const fakeScript = `#!/bin/sh
 if [ -n "$FAKEWINE_STDERR" ]; then
 	printf '%s\n' "$FAKEWINE_STDERR" >&2
@@ -55,7 +61,7 @@ if [ -n "$FAKEWINE_LOG" ]; then
 	done
 	line="$line],\"env\":{"
 	sep=
-	for v in WINEPREFIX WINEARCH WINEDLLOVERRIDES VK_DRIVER_FILES CX_LIBVULKAN CX_ACTIVE_GRAPHICS_BACKEND; do
+	for v in WINEPREFIX WINEARCH WINEDLLOVERRIDES VK_DRIVER_FILES CX_LIBVULKAN CX_ACTIVE_GRAPHICS_BACKEND SteamAppId SteamGameId; do
 		if eval "[ -n \"\${$v+x}\" ]"; then
 			eval "val=\$$v"
 			line="$line$sep\"$v\":\"$(esc "$val")\""
@@ -68,6 +74,17 @@ fi
 if [ "$1" = wineboot ] && [ -n "$WINEPREFIX" ]; then
 	mkdir -p "$WINEPREFIX/drive_c/windows/system32" "$WINEPREFIX/drive_c/windows/syswow64"
 	: > "$WINEPREFIX/system.reg"
+fi
+if [ -n "$FAKEWINE_REG_DIR" ] && [ "$1" = regedit ] && [ "$2" = /S ]; then
+	src=$(printf '%s' "$3" | sed -e 's/^[Zz]://' -e 's|\\|/|g')
+	mkdir -p "$FAKEWINE_REG_DIR"
+	n=$(($(ls "$FAKEWINE_REG_DIR" | wc -l) + 1))
+	cp "$src" "$FAKEWINE_REG_DIR/$n.reg"
+fi
+if [ -n "$FAKEWINE_ON_SERVER" ]; then
+	case "$0" in
+	*/wineserver) sh -c "$FAKEWINE_ON_SERVER" fakewine "$@" ;;
+	esac
 fi
 if [ -n "$FAKEWINE_ON_RUN" ]; then
 	for a in "$@"; do

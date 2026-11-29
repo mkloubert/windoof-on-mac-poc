@@ -19,6 +19,7 @@ package fixes
 import (
 	"errors"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -104,14 +105,39 @@ func regKeyDenied(r RegValue) bool {
 	return false
 }
 
+// OverrideModeAllowed reports whether mode is an allowed DLL override mode.
+func OverrideModeAllowed(mode string) bool { return allowedOverrides[mode] }
+
+// ReservedIDPrefix starts the IDs that windoof uses for its own records in
+// prefix.State. Fix files cannot use them.
+const ReservedIDPrefix = "windoof-"
+
+// SteamFixID records the revision of the [steam] values of the index in
+// the state of the Steam prefix.
+const SteamFixID = ReservedIDPrefix + "steam"
+
+// ReservedID reports whether id is reserved for windoof (any case).
+func ReservedID(id string) bool {
+	return len(id) >= len(ReservedIDPrefix) && strings.EqualFold(id[:len(ReservedIDPrefix)], ReservedIDPrefix)
+}
+
 // Validate checks that an index entry cannot inject code.
 func Validate(e Entry) error {
 	if e.ID == "" {
 		return errors.New(ui.ErrEntryNoID)
 	}
+	if ReservedID(e.ID) {
+		return ui.ErrEntryReservedID(e.ID, ReservedIDPrefix)
+	}
 	m := e.Match
 	if len(m.SHA256) == 0 && m.Exe == "" && m.SteamAppID == 0 {
 		return ui.ErrEntryNoMatch(e.ID)
+	}
+	if m.SteamAppID < 0 {
+		return ui.ErrEntryBadAppID(e.ID)
+	}
+	if e.Anticheat != "" && e.Anticheat != "eac" && e.Anticheat != "battleye" {
+		return ui.ErrEntryAnticheat(e.ID, e.Anticheat)
 	}
 	if e.Settings.Gfx != nil {
 		if _, err := config.ParseBackend(string(*e.Settings.Gfx)); err != nil {
@@ -129,15 +155,38 @@ func Validate(e Entry) error {
 		}
 	}
 	for _, r := range e.Registry {
-		if err := CheckRegShape(r); err != nil {
+		if err := CheckRegValue(r); err != nil {
 			return ui.ErrEntryWrap(e.ID, err)
-		}
-		if regKeyDenied(r) {
-			return ui.ErrEntryRegKey(e.ID, r.Key, r.Name)
-		}
-		if r.Type != "REG_SZ" && r.Type != "REG_DWORD" {
-			return ui.ErrEntryRegType(e.ID, r.Type)
 		}
 	}
 	return nil
+}
+
+// CheckRegValue checks a registry value from index data: the shape, the
+// autostart and persistence denylist, and the type. Validate uses it for fix
+// entries, and the index uses it for [steam].registry.
+func CheckRegValue(r RegValue) error {
+	if err := CheckRegShape(r); err != nil {
+		return err
+	}
+	if regKeyDenied(r) {
+		return ui.ErrRegKeyDenied(r.Key, r.Name)
+	}
+	if r.Type != "REG_SZ" && r.Type != "REG_DWORD" {
+		return ui.ErrRegType(r.Type)
+	}
+	return nil
+}
+
+// windowsVersions are the values `winecfg -v` accepts.
+var windowsVersions = []string{
+	"win11", "win10", "win81", "win8", "win2008r2", "win7", "win2008", "vista",
+	"win2003", "winxp64", "winxp", "win2k", "winme", "win98", "win95", "nt40",
+	"nt351", "win31", "win30", "win20",
+}
+
+// KnownWindowsVersion reports whether v is a Windows version that
+// `winecfg -v` accepts.
+func KnownWindowsVersion(v string) bool {
+	return slices.Contains(windowsVersions, v)
 }

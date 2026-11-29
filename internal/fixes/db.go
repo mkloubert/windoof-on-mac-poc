@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -82,6 +83,9 @@ func loadDir(dir, source string, validate bool, errs *[]error) []Entry {
 				*errs = append(*errs, fmt.Errorf("%s: %w", f, err))
 				continue
 			}
+		} else if ReservedID(e.ID) {
+			*errs = append(*errs, fmt.Errorf("%s: %w", f, ui.ErrEntryReservedID(e.ID, ReservedIDPrefix)))
+			continue
 		} else if e.Match.SHA256 == nil && e.Match.Exe == "" && e.Match.SteamAppID == 0 {
 			*errs = append(*errs, fmt.Errorf("%s: %w", f, errors.New(ui.MsgNoMatch)))
 			continue
@@ -91,7 +95,7 @@ func loadDir(dir, source string, validate bool, errs *[]error) []Entry {
 	return out
 }
 
-// Lookup finds the best entry: local before index, SHA-256 before name.
+// Lookup finds the best entry: local before index, Steam app ID, then SHA-256, then name.
 func (db *DB) Lookup(q Query) (Entry, bool) {
 	if db == nil {
 		return Entry{}, false
@@ -104,7 +108,43 @@ func (db *DB) Lookup(q Query) (Entry, bool) {
 	return Entry{}, false
 }
 
+// LookupLazy is Lookup for a Steam game with the given AppID. It calls exe
+// for the SHA-256, name and product of the game exe only when they are
+// needed: when no entry of a list matches the AppID and the list has entries
+// that match by SHA-256 or exe name. The result is the same as Lookup with
+// the full query. exe is called at most once.
+func (db *DB) LookupLazy(appid int, exe func() Query) (Entry, bool) {
+	if db == nil {
+		return Entry{}, false
+	}
+	var q Query
+	asked := false
+	for _, list := range [][]Entry{db.local, db.index} {
+		if e, ok := lookupIn(list, Query{SteamAppID: appid}); ok {
+			return e, true
+		}
+		if !slices.ContainsFunc(list, func(e Entry) bool { return len(e.Match.SHA256) > 0 || e.Match.Exe != "" }) {
+			continue
+		}
+		if !asked {
+			q, asked = exe(), true
+			q.SteamAppID = 0 // checked above
+		}
+		if e, ok := lookupIn(list, q); ok {
+			return e, true
+		}
+	}
+	return Entry{}, false
+}
+
 func lookupIn(list []Entry, q Query) (Entry, bool) {
+	if q.SteamAppID != 0 {
+		for _, e := range list {
+			if e.Match.SteamAppID != 0 && e.Match.SteamAppID == q.SteamAppID {
+				return e, true
+			}
+		}
+	}
 	if q.SHA256 != "" {
 		for _, e := range list {
 			for _, h := range e.Match.SHA256 {

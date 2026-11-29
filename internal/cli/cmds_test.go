@@ -107,7 +107,7 @@ func TestDoctorPrintsToStdout(t *testing.T) {
 		root.SetArgs([]string{"doctor"})
 		root.ExecuteContext(context.Background())
 	})
-	if !strings.Contains(out, ui.DoctorNameMacOS+":") {
+	if !strings.Contains(out, ui.DoctorNameMacOS+":") || !strings.Contains(out, ui.DoctorNameSteam+":") {
 		t.Errorf("stdout %q", out)
 	}
 	if strings.Contains(errOut, ui.DoctorNameMacOS+":") || !strings.Contains(errOut, "warning:") {

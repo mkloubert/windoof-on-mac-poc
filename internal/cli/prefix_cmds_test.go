@@ -57,6 +57,8 @@ func newCLIFixture(t *testing.T) *cliFixture {
 	t.Setenv("FAKEWINE_LOG", f.log)
 	t.Setenv("FAKEWINE_EXIT", "")
 	t.Setenv("FAKEWINE_ON_RUN", "")
+	// rm steam looks for the Mac app in ~/Applications.
+	t.Setenv("HOME", t.TempDir())
 	f.d = launch.Deps{
 		Layout: layout, Global: g,
 		Runtimes: wdruntime.Store{Sources: []wdruntime.Source{wdruntime.PathSource{}}, Layout: layout, Global: g},

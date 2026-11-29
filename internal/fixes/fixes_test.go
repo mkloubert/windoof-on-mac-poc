@@ -17,6 +17,9 @@
 package fixes_test
 
 import (
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/mkloubert/windoof-on-mac-poc/internal/config"
@@ -178,5 +181,186 @@ func TestValidateRejectsRegInjection(t *testing.T) {
 	e.Registry = []fixes.RegValue{{Key: `HKEY_CURRENT_USER\T`, Name: "n", Type: "REG_DWORD", Value: "0x2a"}}
 	if err := fixes.Validate(e); err != nil {
 		t.Error(err)
+	}
+}
+
+func TestLookupSteamAppIDFirst(t *testing.T) {
+	d, errs := fixes.Load("testdata/steam-index", "testdata/steam-none")
+	if len(errs) != 0 {
+		t.Fatal(errs)
+	}
+	e, ok := d.Lookup(fixes.Query{SteamAppID: 32360, ExeName: "game.exe"})
+	if !ok || e.ID != "by-appid" {
+		t.Errorf("got %q %v, want by-appid", e.ID, ok)
+	}
+	e, ok = d.Lookup(fixes.Query{ExeName: "game.exe"})
+	if !ok || e.ID != "by-exe" {
+		t.Errorf("got %q %v, want by-exe", e.ID, ok)
+	}
+	if _, ok := d.Lookup(fixes.Query{SteamAppID: 99}); ok {
+		t.Error("unknown app id matched")
+	}
+}
+
+func TestLookupSteamLocalWins(t *testing.T) {
+	d, _ := fixes.Load("testdata/steam-index", "testdata/steam-local")
+	e, ok := d.Lookup(fixes.Query{SteamAppID: 32360})
+	if !ok || e.ID != "local-appid" {
+		t.Errorf("got %q %v, want local-appid", e.ID, ok)
+	}
+}
+
+func TestValidateAnticheat(t *testing.T) {
+	for v, want := range map[string]bool{"": true, "eac": true, "battleye": true, "vac": false, "EAC": false} {
+		e := entry(nil, nil)
+		e.Anticheat = v
+		if got := fixes.Validate(e) == nil; got != want {
+			t.Errorf("anticheat %q: valid=%v, want %v", v, got, want)
+		}
+	}
+}
+
+func TestValidateSteamAppID(t *testing.T) {
+	e := fixes.Entry{ID: "t", Match: fixes.Match{SteamAppID: 32360}}
+	if err := fixes.Validate(e); err != nil {
+		t.Error(err)
+	}
+	e.Match.SteamAppID = -1
+	if fixes.Validate(e) == nil {
+		t.Error("negative app id accepted")
+	}
+	if fixes.Validate(fixes.Entry{ID: "t", Match: fixes.Match{Product: "x"}}) == nil {
+		t.Error("match without sha256, exe or steam_appid accepted")
+	}
+}
+
+func TestRequiresWindoofRun(t *testing.T) {
+	g := func(b config.Backend) *config.Backend { return &b }
+	tests := []struct {
+		name string
+		e    fixes.Entry
+		want bool
+	}{
+		{"empty", fixes.Entry{}, false},
+		{"flag", fixes.Entry{NeedsWindoofRun: true}, true},
+		{"env", fixes.Entry{Settings: config.Settings{Env: map[string]string{"A": "1"}}}, true},
+		{"args", fixes.Entry{Settings: config.Settings{Args: []string{"-x"}}}, true},
+		{"gfx d3dmetal", fixes.Entry{Settings: config.Settings{Gfx: g(config.D3DMetal)}}, false},
+		{"gfx dxvk", fixes.Entry{Settings: config.Settings{Gfx: g(config.DXVK)}}, false},
+		{"gfx dxmt", fixes.Entry{Settings: config.Settings{Gfx: g(config.DXMT)}}, false},
+		{"gfx wined3d", fixes.Entry{Settings: config.Settings{Gfx: g(config.WineD3D)}}, false},
+		{"gfx auto", fixes.Entry{Settings: config.Settings{Gfx: g(config.Auto)}}, false},
+		{"gfx vulkan", fixes.Entry{Settings: config.Settings{Gfx: g(config.Vulkan)}}, false},
+	}
+	for _, tc := range tests {
+		if got := tc.e.RequiresWindoofRun(); got != tc.want {
+			t.Errorf("%s: got %v, want %v", tc.name, got, tc.want)
+		}
+	}
+	if !(fixes.Entry{Settings: config.Settings{Gfx: g(config.D3DMetal)}}).WantsD3DMetal() ||
+		(fixes.Entry{Settings: config.Settings{Gfx: g(config.Vulkan)}}).WantsD3DMetal() || (fixes.Entry{}).WantsD3DMetal() {
+		t.Error("WantsD3DMetal")
+	}
+}
+
+func TestLookupLazy(t *testing.T) {
+	d, errs := fixes.Load("testdata/steam-index", "testdata/steam-none")
+	if len(errs) != 0 {
+		t.Fatal(errs)
+	}
+	calls := 0
+	exe := func() fixes.Query { calls++; return fixes.Query{ExeName: "game.exe"} }
+	// The AppID matches: the exe is not read.
+	if e, ok := d.LookupLazy(32360, exe); !ok || e.ID != "by-appid" || calls != 0 {
+		t.Errorf("appid: %q %v calls %d", e.ID, ok, calls)
+	}
+	// No AppID match: the exe is read once.
+	if e, ok := d.LookupLazy(99, exe); !ok || e.ID != "by-exe" || calls != 1 {
+		t.Errorf("exe: %q %v calls %d", e.ID, ok, calls)
+	}
+	var nilDB *fixes.DB
+	if _, ok := nilDB.LookupLazy(1, exe); ok {
+		t.Error("nil db matched")
+	}
+
+	// A local entry by SHA-256 still wins over an index entry by AppID.
+	local := t.TempDir()
+	sha := strings.Repeat("ab", 32)
+	if err := os.WriteFile(filepath.Join(local, "l.toml"), []byte("id = \"local-sha\"\n[match]\nsha256 = [\""+sha+"\"]\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	d, errs = fixes.Load("testdata/steam-index", local)
+	if len(errs) != 0 {
+		t.Fatal(errs)
+	}
+	q := fixes.Query{SteamAppID: 32360, SHA256: sha, ExeName: "game.exe"}
+	want, _ := d.Lookup(q)
+	if e, ok := d.LookupLazy(32360, func() fixes.Query { return q }); !ok || e.ID != "local-sha" || e.ID != want.ID {
+		t.Errorf("local sha: %q %v, Lookup %q", e.ID, ok, want.ID)
+	}
+}
+
+func TestCheckRegValue(t *testing.T) {
+	ok := fixes.RegValue{Key: `HKEY_CURRENT_USER\Software\Valve\Steam`, Name: "x", Type: "REG_DWORD", Value: "0"}
+	if err := fixes.CheckRegValue(ok); err != nil {
+		t.Fatal(err)
+	}
+	bad := []fixes.RegValue{
+		{Key: `HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\Run`, Name: "evil", Type: "REG_SZ", Value: "x"},
+		{Key: `HKEY_CURRENT_USER\Software\x`, Name: "AppInit_DLLs", Type: "REG_SZ", Value: "x"},
+		{Key: `HKEY_CURRENT_USER\Software\x]`, Name: "n", Type: "REG_SZ", Value: "x"},
+		{Key: `HKEY_CURRENT_USER\Software\x`, Name: "n", Type: "REG_BINARY", Value: "00"},
+		{Key: `HKEY_CURRENT_USER\Software\x`, Name: "n", Type: "REG_DWORD", Value: "abc"},
+	}
+	for _, r := range bad {
+		if fixes.CheckRegValue(r) == nil {
+			t.Errorf("accepted %+v", r)
+		}
+	}
+}
+
+func TestKnownWindowsVersion(t *testing.T) {
+	for _, v := range []string{"win11", "win10", "win7", "winxp"} {
+		if !fixes.KnownWindowsVersion(v) {
+			t.Errorf("%s not known", v)
+		}
+	}
+	for _, v := range []string{"", "win12", "WIN11 ", "-v"} {
+		if fixes.KnownWindowsVersion(v) {
+			t.Errorf("%q known", v)
+		}
+	}
+}
+
+func TestValidateRejectsReservedID(t *testing.T) {
+	for _, id := range []string{fixes.SteamFixID, "windoof-x", "Windoof-Steam"} {
+		e := entry(nil, nil)
+		e.ID = id
+		if err := fixes.Validate(e); err == nil {
+			t.Errorf("%s: no error", id)
+		}
+	}
+	e := entry(nil, nil)
+	e.ID = "windoofsteam"
+	if err := fixes.Validate(e); err != nil {
+		t.Errorf("windoofsteam: %v", err)
+	}
+}
+
+// The ID can also come from the file name, and local files are checked too.
+func TestLoadSkipsReservedID(t *testing.T) {
+	idx, local := t.TempDir(), t.TempDir()
+	body := []byte("[match]\nsteam_appid = 7\n")
+	for _, p := range []string{filepath.Join(idx, "windoof-steam.toml"), filepath.Join(local, "windoof-steam.toml")} {
+		if err := os.WriteFile(p, body, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(local, "x.toml"), []byte("id = \"windoof-own\"\n[match]\nexe = \"a.exe\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	db, errs := fixes.Load(idx, local)
+	if len(errs) != 3 || db.Count() != 0 {
+		t.Errorf("errs %v count %d", errs, db.Count())
 	}
 }

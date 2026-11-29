@@ -29,6 +29,7 @@ import (
 	"github.com/mkloubert/windoof-on-mac-poc/internal/config"
 	"github.com/mkloubert/windoof-on-mac-poc/internal/index"
 	"github.com/mkloubert/windoof-on-mac-poc/internal/paths"
+	"github.com/mkloubert/windoof-on-mac-poc/internal/prefix"
 	"github.com/mkloubert/windoof-on-mac-poc/internal/runtime"
 	"github.com/mkloubert/windoof-on-mac-poc/internal/ui"
 )
@@ -44,6 +45,7 @@ const (
 	NameInnoextract  = ui.DoctorNameInnoextract
 	NameQuarantine   = ui.DoctorNameQuarantine
 	NameDisk         = ui.DoctorNameDisk
+	NameSteam        = ui.DoctorNameSteam
 )
 
 const (
@@ -290,4 +292,46 @@ func checkDisk(sys System, l paths.Layout) Check {
 		return Check{Name: NameDisk, Level: Warn, Detail: ui.DoctorDiskLow(text)}
 	}
 	return Check{Name: NameDisk, Detail: ui.DoctorDiskOK(text)}
+}
+
+// SteamPaths says where the parts of the Steam setup are.
+type SteamPaths struct {
+	Prefix string // name of the Steam prefix
+	Exe    string // unix path of steam.exe in the prefix
+	App    string // path of the Mac app
+}
+
+// CheckSteam checks the Steam setup: the Steam prefix, steam.exe and the Mac
+// app. Without a Steam prefix it is OK, because Steam is optional. It warns
+// only about a setup that is broken or not complete. It only reads files.
+func CheckSteam(l paths.Layout, sp SteamPaths) Check {
+	c := Check{Name: NameSteam, Level: Warn, Fix: ui.DoctorSteamFix}
+	m := prefix.Manager{Layout: l}
+	if !m.Exists(sp.Prefix) {
+		// Steam is optional: no prefix at all is fine. A folder without
+		// prefix.json is a setup that did not finish.
+		if fi, err := os.Lstat(l.Prefix(sp.Prefix)); err == nil && fi.IsDir() {
+			c.Detail = ui.DoctorSteamNoState
+			return c
+		}
+		return Check{Name: NameSteam, Detail: ui.DoctorSteamNone}
+	}
+	st, err := m.Load(sp.Prefix)
+	if err != nil {
+		c.Detail = ui.DoctorSteamBroken(err)
+		return c
+	}
+	if st.Kind != prefix.KindSteam {
+		c.Detail, c.Fix = ui.DoctorSteamKind(st.Kind), ui.DoctorSteamKindFix()
+		return c
+	}
+	if fi, err := os.Stat(sp.Exe); err != nil || !fi.Mode().IsRegular() {
+		c.Detail = ui.DoctorSteamNoExe
+		return c
+	}
+	if fi, err := os.Stat(sp.App); err != nil || !fi.IsDir() {
+		c.Detail = ui.DoctorSteamNoApp
+		return c
+	}
+	return Check{Name: NameSteam, Detail: ui.DoctorSteamOK(sp.App)}
 }

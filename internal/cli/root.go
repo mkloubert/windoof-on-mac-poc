@@ -50,5 +50,6 @@ func NewRoot(version string) *cobra.Command {
 	root.AddCommand(newRuntime())
 	root.AddCommand(newSetupGPTK())
 	root.AddCommand(newDoctor())
+	root.AddCommand(newSteam())
 	return root
 }

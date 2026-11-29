@@ -18,6 +18,7 @@ package prefix
 
 import (
 	"errors"
+	"os"
 
 	"github.com/mkloubert/windoof-on-mac-poc/internal/paths"
 	"github.com/mkloubert/windoof-on-mac-poc/internal/ui"
@@ -36,6 +37,14 @@ func (m Manager) runningFile(name string) string { return m.Layout.Prefix(name) 
 // releases it.
 func (m Manager) MarkRunning(name string) (func(), error) {
 	return paths.LockFileShared(m.runningFile(name))
+}
+
+// RunningFile takes the shared "running" lock like MarkRunning, but returns
+// the open lock file. Give it to a child process (for example Steam started
+// in the background) and close it here: the lock then lasts as long as the
+// child keeps the file open.
+func (m Manager) RunningFile(name string) (*os.File, error) {
+	return paths.SharedLockFile(m.runningFile(name))
 }
 
 // LockIdle makes sure that no program runs in the prefix and keeps it so
