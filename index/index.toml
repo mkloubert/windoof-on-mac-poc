@@ -12,7 +12,7 @@
 #
 # Raise `version` by one each time you publish a new index.
 
-version = 4
+version = 5
 
 # ---------------------------------------------------------------------------
 # Runtimes (Wine builds)
@@ -91,6 +91,27 @@ min_macos = "26.0"
 id = "windoof-wine-cx26.3.0-3"
 url = "https://github.com/mkloubert/windoof-wine/releases/download/cx26.3.0-3/windoof-wine-cx26.3.0-3-x86_64.tar.xz"
 sha256 = "ad8cb59bf29b225b22032a33703eaa6b6e479043b4a0fe31cb0f127c31f670f3"
+root = "wine"
+wine_bin = "bin/wine"
+wineserver_bin = "bin/wineserver"
+arch = "x86_64"
+default = false
+
+[runtime.capabilities]
+wine_base = "cx26.3.0"
+wow64_new = true
+backends = ["wined3d", "dxmt"]
+requires_rosetta = true
+min_macos = "26.0"
+
+# Full rebuild with the Wine patch from patches/ in windoof-wine:
+# mfreadwrite uses the video processor sample allocator, so video textures
+# are shared and show up with DXMT (Wine bug 59432). GStreamer as in -3.
+# Release: https://github.com/mkloubert/windoof-wine/releases/tag/cx26.3.0-4
+[[runtime]]
+id = "windoof-wine-cx26.3.0-4"
+url = "https://github.com/mkloubert/windoof-wine/releases/download/cx26.3.0-4/windoof-wine-cx26.3.0-4-x86_64.tar.xz"
+sha256 = "ed07c35f701d0d8fbf42ffa917399d5113f2e08f47bdfb0a318d3151900cb80a"
 root = "wine"
 wine_bin = "bin/wine"
 wineserver_bin = "bin/wineserver"
