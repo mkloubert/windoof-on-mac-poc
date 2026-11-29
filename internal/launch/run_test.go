@@ -665,3 +665,96 @@ func TestRunKosmicKrispEnvPerBackend(t *testing.T) {
 		})
 	}
 }
+
+// A DXVK run puts DXVK's DLLs into system32. A later run with another
+// backend must not keep using them: they are replaced by the runtime's own
+// builtin DLL, or removed when the runtime has none.
+func TestRunOtherBackendRestoresBuiltinDLLs(t *testing.T) {
+	f := newFixture(t)
+	rtDir := strings.TrimPrefix(f.spec, "path:")
+	mustWrite(t, filepath.Join(rtDir, "lib", "wine", "x86_64-windows", "d3d9.dll"), "wine-d3d9")
+	sys32 := filepath.Join(f.d.Layout.Prefix(f.prefixName()), "drive_c", "windows", "system32")
+	f.mustRun(launch.Request{Target: f.game, Gfx: config.DXVK})
+	if b, _ := os.ReadFile(filepath.Join(sys32, "d3d9.dll")); string(b) != "dxvk-d3d9" {
+		t.Fatalf("after dxvk: %q", b)
+	}
+	f.mustRun(launch.Request{Target: f.game, Gfx: config.WineD3D})
+	if b, _ := os.ReadFile(filepath.Join(sys32, "d3d9.dll")); string(b) != "wine-d3d9" {
+		t.Errorf("d3d9.dll after wined3d: %q, want the runtime's builtin", b)
+	}
+	// The runtime has no d3d11.dll, so DXVK's copy is removed.
+	if _, err := os.Stat(filepath.Join(sys32, "d3d11.dll")); !os.IsNotExist(err) {
+		t.Errorf("d3d11.dll after wined3d: %v, want removed", err)
+	}
+	// Running DXVK again puts DXVK's DLLs back.
+	f.mustRun(launch.Request{Target: f.game, Gfx: config.DXVK})
+	if b, _ := os.ReadFile(filepath.Join(sys32, "d3d9.dll")); string(b) != "dxvk-d3d9" {
+		t.Errorf("after dxvk again: %q", b)
+	}
+}
+
+// A DLL that is not byte-for-byte the component's file (for example one the
+// user put there) is never touched.
+func TestRunOtherBackendKeepsForeignDLLs(t *testing.T) {
+	f := newFixture(t)
+	sys32 := filepath.Join(f.d.Layout.Prefix(f.prefixName()), "drive_c", "windows", "system32")
+	f.mustRun(launch.Request{Target: f.game, Gfx: config.DXVK})
+	mustWrite(t, filepath.Join(sys32, "d3d9.dll"), "my-own-d3d9")
+	f.mustRun(launch.Request{Target: f.game, Gfx: config.WineD3D})
+	if b, _ := os.ReadFile(filepath.Join(sys32, "d3d9.dll")); string(b) != "my-own-d3d9" {
+		t.Errorf("foreign d3d9.dll changed: %q", b)
+	}
+}
+
+// The 32-bit folder (syswow64) is restored the same way.
+func TestRunOtherBackendRestoresSyswow64(t *testing.T) {
+	f := newFixture(t)
+	for i, c := range f.d.Index.Components {
+		if c.Name == "dxvk" {
+			f.d.Index.Components[i].PrefixDLLs["i386"] = []string{"x32/d3d9.dll"}
+		}
+	}
+	// The served dxvk archive has no x32 file, so give the installed copy one.
+	f.mustRun(launch.Request{Target: f.game, Gfx: config.WineD3D})
+	dxvkDir := f.d.Layout.Component("dxvk", "2.5")
+	if _, err := f.d.Components.Ensure(context.Background(), "dxvk", "2.5"); err != nil {
+		t.Fatal(err)
+	}
+	mustWrite(t, filepath.Join(dxvkDir, "x32", "d3d9.dll"), "dxvk32-d3d9")
+	wow := filepath.Join(f.d.Layout.Prefix(f.prefixName()), "drive_c", "windows", "syswow64")
+	mustWrite(t, filepath.Join(wow, "d3d9.dll"), "dxvk32-d3d9")
+	rtDir := strings.TrimPrefix(f.spec, "path:")
+	mustWrite(t, filepath.Join(rtDir, "lib", "wine", "i386-windows", "d3d9.dll"), "wine32-d3d9")
+	st, err := f.d.Prefixes.Load(f.prefixName())
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.Components["dxvk"] = "2.5"
+	if err := f.d.Prefixes.Save(st); err != nil {
+		t.Fatal(err)
+	}
+	f.mustRun(launch.Request{Target: f.game, Gfx: config.WineD3D})
+	if b, _ := os.ReadFile(filepath.Join(wow, "d3d9.dll")); string(b) != "wine32-d3d9" {
+		t.Errorf("syswow64 d3d9.dll: %q, want the runtime's builtin", b)
+	}
+}
+
+// After an upgrade the pin is newer than the DLLs in the prefix; the older
+// installed version's DLLs are restored too.
+func TestRunOtherBackendRestoresOlderVersionDLLs(t *testing.T) {
+	f := newFixture(t)
+	sys32 := filepath.Join(f.d.Layout.Prefix(f.prefixName()), "drive_c", "windows", "system32")
+	f.mustRun(launch.Request{Target: f.game, Gfx: config.DXVK})
+	st, err := f.d.Prefixes.Load(f.prefixName())
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.Components["dxvk"] = "9.9" // as if upgraded to a version that is not installed here
+	if err := f.d.Prefixes.Save(st); err != nil {
+		t.Fatal(err)
+	}
+	f.mustRun(launch.Request{Target: f.game, Gfx: config.WineD3D})
+	if _, err := os.Stat(filepath.Join(sys32, "d3d9.dll")); !os.IsNotExist(err) {
+		t.Errorf("old dxvk d3d9.dll still there: %v", err)
+	}
+}

@@ -230,6 +230,51 @@ func InstallPrefixDLLs(prefixDir string, c Installed) ([]string, error) {
 	return out, nil
 }
 
+// prefixArchDirs maps a PE arch to its prefix folder and to the runtime
+// folder with Wine's own (builtin) DLLs for it.
+var prefixArchDirs = map[string]struct{ prefix, builtin string }{
+	"x86_64": {filepath.Join("drive_c", "windows", "system32"), filepath.Join("lib", "wine", "x86_64-windows")},
+	"i386":   {filepath.Join("drive_c", "windows", "syswow64"), filepath.Join("lib", "wine", "i386-windows")},
+}
+
+// RestorePrefixDLLs undoes InstallPrefixDLLs of c for a run that does not
+// use c: every prefix DLL that is still byte-for-byte c's file is replaced
+// by the runtime's builtin DLL of the same name (from runtimeDir), or removed
+// when the runtime has none, so that Wine uses its builtin again. Files that
+// differ from c's file (for example ones the user put there) are left alone.
+// It returns the paths it changed.
+func RestorePrefixDLLs(prefixDir, runtimeDir string, c Installed) ([]string, error) {
+	var out []string
+	for _, arch := range []string{"x86_64", "i386"} {
+		dirs := prefixArchDirs[arch]
+		for _, rel := range c.Manifest.PrefixDLLs[arch] {
+			if err := safeRel(rel); err != nil {
+				return out, err
+			}
+			name := filepath.Base(rel)
+			dst := filepath.Join(prefixDir, dirs.prefix, name)
+			have, err := fileHash(dst)
+			if err != nil {
+				continue // not there (or not readable): nothing of c to undo
+			}
+			ours, err := fileHash(filepath.Join(c.Dir, filepath.FromSlash(rel)))
+			if err != nil || have != ours {
+				continue
+			}
+			builtin := filepath.Join(runtimeDir, dirs.builtin, name)
+			if _, err := os.Stat(builtin); err == nil {
+				if err := syncFile(builtin, dst); err != nil {
+					return out, err
+				}
+			} else if err := os.Remove(dst); err != nil {
+				return out, err
+			}
+			out = append(out, dst)
+		}
+	}
+	return out, nil
+}
+
 func fileHash(p string) (string, error) {
 	f, err := os.Open(p)
 	if err != nil {

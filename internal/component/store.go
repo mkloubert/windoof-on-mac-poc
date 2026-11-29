@@ -166,6 +166,29 @@ func (s Store) installed(name, version string) (Installed, bool) {
 	return c, true
 }
 
+// Pinned returns the local install of an exact version, if it is there. It
+// never downloads and needs no index entry.
+func (s Store) Pinned(name, version string) (Installed, bool) { return s.installed(name, version) }
+
+// InstalledVersions returns every locally installed version of name, sorted
+// by version string. It never downloads.
+func (s Store) InstalledVersions(name string) []Installed {
+	entries, err := os.ReadDir(filepath.Dir(s.Layout.Component(name, "x")))
+	if err != nil {
+		return nil
+	}
+	var out []Installed
+	for _, e := range entries {
+		if !e.IsDir() {
+			continue
+		}
+		if c, ok := s.installed(name, e.Name()); ok {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
 // Ensure returns the component, downloading it first if needed. User-gptk
 // components are never downloaded.
 func (s Store) Ensure(ctx context.Context, name, version string) (Installed, error) {

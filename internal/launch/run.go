@@ -385,6 +385,26 @@ func setup(ctx context.Context, d Deps, r Request, st *prefix.State, rt runtime.
 	if err != nil {
 		return nil, err
 	}
+	// Undo the prefix DLLs of components this run does not use (for example
+	// DXVK's d3d9.dll after switching to wined3d), so they do not stay active.
+	used := map[string]bool{}
+	for _, c := range comps {
+		used[c.Manifest.Name] = true
+	}
+	for _, name := range slices.Sorted(maps.Keys(st.Components)) {
+		if used[name] {
+			continue
+		}
+		// All local versions: after `windoof upgrade` the prefix may still
+		// hold the DLLs of an older version than the one pinned now.
+		for _, old := range d.Components.InstalledVersions(name) {
+			// The base runtime, not the overlay: system32 then matches
+			// what Wine itself puts there for the plain runtime.
+			if _, err := component.RestorePrefixDLLs(prefixDir, rt.Dir, old); err != nil {
+				return nil, err
+			}
+		}
+	}
 	overrides := map[string]string{}
 	extra := map[string]string{}
 	for _, c := range comps {
