@@ -12,7 +12,7 @@
 #
 # Raise `version` by one each time you publish a new index.
 
-version = 8
+version = 9
 
 # ---------------------------------------------------------------------------
 # Runtimes (Wine builds)
