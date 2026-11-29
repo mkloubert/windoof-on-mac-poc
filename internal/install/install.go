@@ -118,6 +118,9 @@ type Options struct {
 	RunInstaller bool
 	// LookPath finds innoextract. nil means exec.LookPath.
 	LookPath func(string) (string, error)
+	// Exe is the Windows path of the program to register. When it is set,
+	// it wins over the program that was found, and the file must exist.
+	Exe string
 }
 
 // Run installs setup (an .exe or .msi) into the prefix name and registers the
@@ -167,7 +170,14 @@ func run(ctx context.Context, d launch.Deps, setup, name string, choose func(opt
 
 	var app apps.App
 	register := func(winPath string, opts []string) error {
-		if winPath == "" {
+		switch {
+		case o.Exe != "":
+			// An explicit program wins over the one that was found.
+			if _, err := apps.WinToUnix(prefixDir, o.Exe); err != nil {
+				return err
+			}
+			winPath = o.Exe
+		case winPath == "":
 			var err error
 			if winPath, err = pick(prefixDir, opts, choose); err != nil {
 				return err

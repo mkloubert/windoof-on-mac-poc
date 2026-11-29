@@ -63,6 +63,11 @@ func innoTool(ctx context.Context, setup string, o Options, log io.Writer) (stri
 	// The file list is long and not useful, so only stderr goes to the log.
 	cmd := innoCmd(ctx, tool, setup, io.Discard, log, "--list", "--silent", setup)
 	if err := cmd.Run(); err != nil {
+		// A Ctrl-C also stops innoextract with an exit error. That is not
+		// an old innoextract.
+		if cerr := ctx.Err(); cerr != nil {
+			return "", cerr
+		}
 		var exit *exec.ExitError
 		if !errors.As(err, &exit) {
 			return "", ui.ErrPrefixStep("innoextract --list", err)
@@ -111,12 +116,17 @@ func unpackInno(ctx context.Context, tool, setup, prefixDir, name string, log io
 	if err := cmd.Run(); err != nil {
 		return ui.ErrPrefixStep("innoextract", err)
 	}
+	// A stop (Ctrl-C) can come just when innoextract ends. Then the files
+	// may be incomplete, so they are not moved.
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	app, err := gameRoot(tmp, out)
 	if err != nil {
 		return err
 	}
 	if err := download.VerifySymlinks(app); err != nil {
-		return err
+		return ui.ErrInnoUnsafeLink(err)
 	}
 	gogTitle, task, ok, err := gogInfo(app)
 	if err != nil {
@@ -129,11 +139,17 @@ func unpackInno(ctx context.Context, tool, setup, prefixDir, name string, log io
 	if title == "" {
 		return ui.ErrInnoNoTitle(name) // a valid prefix name is never empty here
 	}
-	target := filepath.Join(drive, gogDir, title)
-	if _, err := os.Lstat(target); err == nil || !errors.Is(err, os.ErrNotExist) {
-		return ui.ErrInstallTargetExists(target)
+	gog := filepath.Join(drive, gogDir)
+	if err := makeGogDir(gog); err != nil {
+		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+	target := filepath.Join(gog, title)
+	if _, err := os.Lstat(target); err == nil {
+		return ui.ErrInstallTargetExists(target)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
 		return err
 	}
 	if err := os.Rename(app, target); err != nil {
@@ -152,6 +168,25 @@ func unpackInno(ctx context.Context, tool, setup, prefixDir, name string, log io
 		_ = os.Remove(filepath.Dir(target))
 	}
 	return err
+}
+
+// makeGogDir makes the GOG Games folder when it is not there. It fails when
+// the path is a link or not a folder, so that no game is moved out of the
+// prefix.
+func makeGogDir(dir string) error {
+	if _, err := os.Lstat(dir); errors.Is(err, os.ErrNotExist) {
+		if err := os.Mkdir(dir, 0o755); err != nil {
+			return err
+		}
+	}
+	fi, err := os.Lstat(dir)
+	if err != nil {
+		return err
+	}
+	if !fi.IsDir() {
+		return ui.ErrGogDirUnsafe(dir)
+	}
+	return nil
 }
 
 // innoConstDirs are the folders that innoextract makes for Inno Setup

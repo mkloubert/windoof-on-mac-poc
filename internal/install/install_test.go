@@ -594,7 +594,7 @@ func TestInstallInnoSymlinkEscape(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err := install.Run(context.Background(), f.d, f.setup, "esc", noAsk(t), f.options)
-	if err == nil || !strings.Contains(err.Error(), "unsafe link") {
+	if err == nil || !strings.Contains(err.Error(), "the installer contains an unsafe link") {
 		t.Fatalf("err %v, want unsafe link", err)
 	}
 	if _, ok, _ := f.d.Apps.Get("esc"); ok {
@@ -629,6 +629,9 @@ func TestInstallInnoUnsupported(t *testing.T) {
 	_, err := install.Run(context.Background(), f.d, f.setup, "old", noAsk(t), f.options)
 	if err == nil || !strings.Contains(err.Error(), "1.9") || strings.Contains(err.Error(), "more text") {
 		t.Fatalf("err %v", err)
+	}
+	if !strings.Contains(err.Error(), f.d.Layout.Logs("old")) {
+		t.Errorf("error does not name the log: %v", err)
 	}
 	if f.d.Prefixes.Exists("old") {
 		t.Error("prefix was created")
@@ -810,5 +813,192 @@ func TestInstallInnoRegistryFailsRollsBack(t *testing.T) {
 	f.d.Apps = good
 	if _, err := install.Run(context.Background(), f.d, f.setup, "reg", noAsk(t), f.options); err != nil {
 		t.Fatalf("second run: %v", err)
+	}
+}
+
+// checkNoGame checks that an Inno install of name left nothing behind.
+func (f *innoFixture) checkNoGame(name, title string) {
+	f.t.Helper()
+	if _, err := os.Lstat(filepath.Join(f.d.Layout.Prefix(name), "drive_c", "GOG Games", title)); err == nil {
+		f.t.Error("game folder was left behind")
+	}
+	if l := f.leftovers(name); len(l) != 0 {
+		f.t.Errorf("temporary folders left: %v", l)
+	}
+	if _, ok, _ := f.d.Apps.Get(name); ok {
+		f.t.Error("app registered")
+	}
+}
+
+func TestInstallInnoCancelledContext(t *testing.T) {
+	f := newInnoFixture(t)
+	f.file("game.exe", "MZ")
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := install.Run(ctx, f.d, f.setup, "stop", noAsk(t), f.options); err == nil {
+		t.Fatal("want error")
+	}
+	f.checkNoGame("stop", "stop")
+}
+
+// cancelAfterUnpack is a context that reports Canceled once the fake
+// innoextract has unpacked. Its Done channel never closes, so the unpack
+// itself is not stopped. This is like a Ctrl-C that comes just when
+// innoextract ends.
+type cancelAfterUnpack struct {
+	context.Context
+	log string
+}
+
+func (c cancelAfterUnpack) Err() error {
+	if b, _ := os.ReadFile(c.log); strings.Contains(string(b), "--output-dir") {
+		return context.Canceled
+	}
+	return nil
+}
+
+func TestInstallInnoCancelledAfterUnpack(t *testing.T) {
+	f := newInnoFixture(t)
+	f.file("game.exe", "MZ")
+	ctx := cancelAfterUnpack{Context: context.Background(), log: f.inno}
+	_, err := install.Run(ctx, f.d, f.setup, "late", noAsk(t), f.options)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("err %v, want canceled", err)
+	}
+	f.checkNoGame("late", "late")
+}
+
+func TestInstallInnoTargetCheckFails(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root can read every folder")
+	}
+	f := newInnoFixture(t)
+	f.file("goggame-1.info", `{"name":"First","playTasks":[{"isPrimary":true,"type":"FileTask","path":"g.exe"}]}`)
+	f.file("g.exe", "MZ")
+	if _, err := install.Run(context.Background(), f.d, f.setup, "perm", noAsk(t), f.options); err != nil {
+		t.Fatal(err)
+	}
+	f.file("goggame-1.info", `{"name":"Second","playTasks":[{"isPrimary":true,"type":"FileTask","path":"g.exe"}]}`)
+	gog := filepath.Join(f.d.Layout.Prefix("perm"), "drive_c", "GOG Games")
+	if err := os.Chmod(gog, 0o000); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(gog, 0o755) })
+	_, err := install.Run(context.Background(), f.d, f.setup, "perm", noAsk(t), f.options)
+	if err == nil || errors.Is(err, ui.ErrTargetExists) || !errors.Is(err, os.ErrPermission) {
+		t.Fatalf("err %v, want the permission error", err)
+	}
+}
+
+func TestInstallInnoGogDirSymlink(t *testing.T) {
+	f := newInnoFixture(t)
+	f.file("goggame-1.info", `{"name":"First","playTasks":[{"isPrimary":true,"type":"FileTask","path":"g.exe"}]}`)
+	f.file("g.exe", "MZ")
+	if _, err := install.Run(context.Background(), f.d, f.setup, "lnk", noAsk(t), f.options); err != nil {
+		t.Fatal(err)
+	}
+	f.file("goggame-1.info", `{"name":"Second","playTasks":[{"isPrimary":true,"type":"FileTask","path":"g.exe"}]}`)
+	gog := filepath.Join(f.d.Layout.Prefix("lnk"), "drive_c", "GOG Games")
+	if err := os.RemoveAll(gog); err != nil {
+		t.Fatal(err)
+	}
+	outside := t.TempDir()
+	if err := os.Symlink(outside, gog); err != nil {
+		t.Fatal(err)
+	}
+	_, err := install.Run(context.Background(), f.d, f.setup, "lnk", noAsk(t), f.options)
+	if err == nil || !strings.Contains(err.Error(), "is not a normal folder") || !strings.Contains(err.Error(), gog) {
+		t.Fatalf("err %v, want unsafe GOG folder", err)
+	}
+	if e, _ := os.ReadDir(outside); len(e) != 0 {
+		t.Errorf("files were moved into the link target: %v", e)
+	}
+	if l := f.leftovers("lnk"); len(l) != 0 {
+		t.Errorf("temporary folders left: %v", l)
+	}
+}
+
+func TestInstallInnoExe(t *testing.T) {
+	f := newInnoFixture(t)
+	f.file("a.exe", "MZ")
+	f.file("b.exe", "MZ")
+	f.options.Exe = `C:\GOG Games\pick\b.exe`
+	app, err := install.Run(context.Background(), f.d, f.setup, "pick", noAsk(t), f.options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := apps.App{Name: "pick", Prefix: "pick", WinPath: f.options.Exe}
+	if app != want {
+		t.Errorf("app %+v, want %+v", app, want)
+	}
+	if got, ok, _ := f.d.Apps.Get("pick"); !ok || got != want {
+		t.Errorf("registry %+v %v", got, ok)
+	}
+}
+
+func TestInstallInnoExeMissingRollsBack(t *testing.T) {
+	f := newInnoFixture(t)
+	f.file("goggame-1.info", `{"name":"Miss","playTasks":[{"isPrimary":true,"type":"FileTask","path":"g.exe"}]}`)
+	f.file("g.exe", "MZ")
+	f.options.Exe = `C:\GOG Games\Miss\nope.exe`
+	if _, err := install.Run(context.Background(), f.d, f.setup, "miss", noAsk(t), f.options); err == nil {
+		t.Fatal("want error")
+	}
+	f.checkNoGame("miss", "Miss")
+	f.options.Exe = `C:\GOG Games\Miss\g.exe`
+	app, err := install.Run(context.Background(), f.d, f.setup, "miss", noAsk(t), f.options)
+	if err != nil {
+		t.Fatalf("second run: %v", err)
+	}
+	if app.WinPath != f.options.Exe {
+		t.Errorf("app %+v", app)
+	}
+}
+
+func TestInstallExeWinsOverShortcut(t *testing.T) {
+	f := newFixture(t)
+	l := f.lnkFile("W3.lnk", `C:\Games\W3\w3.exe`)
+	f.hook(`mkdir -p "$WINEPREFIX/drive_c/Games/W3" "$WINEPREFIX/drive_c/ProgramData/Microsoft/Windows/Start Menu/Programs" && echo MZ > "$WINEPREFIX/drive_c/Games/W3/w3.exe" && echo MZ > "$WINEPREFIX/drive_c/Games/W3/other.exe" && cp "` + l + `" "$WINEPREFIX/drive_c/ProgramData/Microsoft/Windows/Start Menu/Programs/W3.lnk"`)
+	exe := `C:\Games\W3\other.exe`
+	app, err := install.Run(context.Background(), f.d, f.setup, "w3", noAsk(t), install.Options{Exe: exe})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if app.WinPath != exe {
+		t.Errorf("app %+v, want %s", app, exe)
+	}
+	if got, _, _ := f.d.Apps.Get("w3"); got.WinPath != exe {
+		t.Errorf("registry %+v", got)
+	}
+}
+
+// cancelDuringList is a context that reports Canceled once the fake
+// innoextract has run --list. With FAKEINNO_LIST_EXIT set, this is like a
+// Ctrl-C that kills innoextract --list by a signal.
+type cancelDuringList struct {
+	context.Context
+	log string
+}
+
+func (c cancelDuringList) Err() error {
+	if b, _ := os.ReadFile(c.log); strings.Contains(string(b), "--list") {
+		return context.Canceled
+	}
+	return nil
+}
+
+func TestInstallInnoCancelledDuringList(t *testing.T) {
+	f := newInnoFixture(t)
+	t.Setenv("FAKEINNO_LIST_EXIT", "130")
+	ctx := cancelDuringList{Context: context.Background(), log: f.inno}
+	_, err := install.Run(ctx, f.d, f.setup, "list", noAsk(t), f.options)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("err %v, want canceled", err)
+	}
+	if strings.Contains(err.Error(), "cannot read this Inno Setup installer") {
+		t.Errorf("cancel is reported as unsupported: %v", err)
+	}
+	if f.d.Prefixes.Exists("list") {
+		t.Error("prefix was created")
 	}
 }

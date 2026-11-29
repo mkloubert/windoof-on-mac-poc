@@ -256,8 +256,13 @@ type stepError struct {
 	err error
 }
 
-func (e *stepError) Error() string   { return e.msg }
-func (e *stepError) Unwrap() []error { return []error{ErrStep, e.err} }
+func (e *stepError) Error() string { return e.msg }
+func (e *stepError) Unwrap() []error {
+	if e.err == nil {
+		return []error{ErrStep}
+	}
+	return []error{ErrStep, e.err}
+}
 
 func ErrPrefixStep(step string, err error) error {
 	return &stepError{fmt.Sprintf("prefix step %s failed: %v", step, err), err}
@@ -386,8 +391,24 @@ var errInnoextractMissing = errors.New("this is an Inno Setup (GOG) installer, b
 
 // ErrInnoextractMissing means innoextract is not in PATH.
 func ErrInnoextractMissing() error { return errInnoextractMissing }
+
+// ErrInnoUnsupported is a step error, so that the error names the log with
+// the output of innoextract.
 func ErrInnoUnsupported(version string) error {
-	return fmt.Errorf("%s cannot read this Inno Setup installer: install a newer innoextract (`brew upgrade innoextract`), or pass --run-installer to run the setup in Wine", version)
+	return &stepError{fmt.Sprintf("%s cannot read this Inno Setup installer: install a newer innoextract (`brew upgrade innoextract`), or pass --run-installer to run the setup in Wine", version), nil}
+}
+
+var errInstallCancelled = errors.New("installation stopped (Ctrl-C); nothing was registered")
+
+// ErrInstallCancelled means the user stopped `windoof install`.
+func ErrInstallCancelled() error { return errInstallCancelled }
+
+// ErrInnoUnsafeLink means the unpacked installer has a link that leaves the game folder.
+func ErrInnoUnsafeLink(err error) error {
+	return fmt.Errorf("the installer contains an unsafe link: %w", err)
+}
+func ErrGogDirUnsafe(path string) error {
+	return fmt.Errorf("%s is not a normal folder; remove or rename it and try again", path)
 }
 func ErrInnoCheck(err error) error {
 	return fmt.Errorf("cannot check whether the setup is an Inno Setup installer: %w", err)

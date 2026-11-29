@@ -19,10 +19,15 @@ package cli
 import (
 	"bytes"
 	"context"
+	"errors"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/mkloubert/windoof-on-mac-poc/internal/apps"
 	"github.com/mkloubert/windoof-on-mac-poc/internal/config"
@@ -178,17 +183,75 @@ func TestWriteListAndLogs(t *testing.T) {
 
 func TestChooser(t *testing.T) {
 	var out bytes.Buffer
-	got, err := chooser("x", strings.NewReader("9\nabc\n2\n"), &out)([]string{`C:\a.exe`, `C:\b.exe`})
+	got, err := chooser(context.Background(), "x", strings.NewReader("9\nabc\n2\n"), &out)([]string{`C:\a.exe`, `C:\b.exe`})
 	if err != nil || got != `C:\b.exe` {
 		t.Errorf("got %q, err %v", got, err)
 	}
-	got, err = chooser("x", strings.NewReader(`C:\p.exe`+"\n"), &out)(nil)
+	got, err = chooser(context.Background(), "x", strings.NewReader(`C:\p.exe`+"\n"), &out)(nil)
 	if err != nil || got != `C:\p.exe` {
 		t.Errorf("path: got %q, err %v", got, err)
 	}
 	for _, opts := range [][]string{nil, {"a", "b"}} {
-		if _, err := chooser("x", strings.NewReader(""), &out)(opts); err == nil || !strings.Contains(err.Error(), "--exe") {
+		if _, err := chooser(context.Background(), "x", strings.NewReader(""), &out)(opts); err == nil || !strings.Contains(err.Error(), "--exe") {
 			t.Errorf("EOF with %v: err %v", opts, err)
 		}
+	}
+}
+
+func TestChooserStopsWhenContextEnds(t *testing.T) {
+	// The reader never answers, like a terminal where the user presses Ctrl-C.
+	r, w := io.Pipe()
+	defer w.Close()
+	for _, opts := range [][]string{nil, {"a", "b"}} {
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		var out bytes.Buffer
+		if _, err := chooser(ctx, "x", r, &out)(opts); !errors.Is(err, context.Canceled) {
+			t.Errorf("with %v: err %v, want canceled", opts, err)
+		}
+	}
+}
+
+func TestStopOnDone(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	called := make(chan struct{})
+	stopOnDone(ctx, func() { close(called) })
+	select {
+	case <-called:
+		t.Fatal("stop was called before ctx ended")
+	case <-time.After(20 * time.Millisecond):
+	}
+	cancel()
+	select {
+	case <-called:
+	case <-time.After(5 * time.Second):
+		t.Fatal("stop was not called after ctx ended")
+	}
+}
+
+func TestInstallContextStopsOnSignal(t *testing.T) {
+	ctx, stop := installContext(context.Background())
+	defer stop()
+	if err := syscall.Kill(os.Getpid(), syscall.SIGINT); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-ctx.Done():
+	case <-time.After(5 * time.Second):
+		t.Fatal("ctx did not end on SIGINT")
+	}
+}
+
+func TestInstallError(t *testing.T) {
+	err := installError(fmt.Errorf("unpack: %w", context.Canceled))
+	if !errors.Is(err, ui.ErrInstallCancelled()) || strings.Contains(err.Error(), "context canceled") {
+		t.Errorf("cancel: %v", err)
+	}
+	other := errors.New("other")
+	if got := installError(other); got != other {
+		t.Errorf("other error changed: %v", got)
+	}
+	if installError(nil) != nil {
+		t.Error("nil changed")
 	}
 }
