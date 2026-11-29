@@ -12,7 +12,7 @@
 #
 # Raise `version` by one each time you publish a new index.
 
-version = 10
+version = 11
 
 # ---------------------------------------------------------------------------
 # Runtimes (Wine builds)
@@ -221,6 +221,21 @@ root = "kosmickrisp"
 default = true
 env = { CX_LIBVULKAN = "{dir}/lib/libvulkan.1.dylib", CX_ACTIVE_GRAPHICS_BACKEND = "wined3d", VK_DRIVER_FILES = "{dir}/share/vulkan/icd.d/kosmickrisp_icd.json" }
 
+# winmm.dll proxy for Steam's browser (steamwebhelper.exe). It adds
+# --in-process-gpu, so Steam's window is drawn under Wine on macOS (it is
+# black otherwise). Only used in the steam profile, and only for
+# steamwebhelper.exe (see [steam].registry). Source: windoof-wine/steamfix.
+[[component]]
+name = "steam-webhelper"
+version = "whfix-1"
+source = "url"
+url = "https://github.com/mkloubert/windoof-wine/releases/download/whfix-1/windoof-steam-webhelper-whfix-1.tar.xz"
+sha256 = "3a34fe792a2dada8266c86e405d2cdbbe5b49ea1a83b6da6d899db5eb9bb83ec"
+root = "steam-webhelper"
+default = true
+prefix_dlls = { x86_64 = ["x86_64-windows/winmm.dll"] }
+prefix_from_runtime = [ { from = "lib/wine/x86_64-windows/winmm.dll", to = "x86_64/winmm_orig.dll" } ]
+
 # D3DMetal (Direct3D 11/12 -> Metal) from Apple's Game Porting Toolkit.
 # Never downloaded. The user imports it with `windoof setup-gptk`.
 [[component]]
@@ -240,7 +255,7 @@ default = true
 # `windoof upgrade steam` changes it.
 [[profile]]
 name = "steam"
-components = ["dxmt", "dxvk", "kosmickrisp"]
+components = ["dxmt", "dxvk", "kosmickrisp", "steam-webhelper"]
 # Only these prefix DLLs and overrides of dxvk are used in this profile.
 dxvk = { prefix_dlls = ["d3d8.dll", "d3d9.dll"], overrides = ["d3d8", "d3d9"] }
 
@@ -260,8 +275,10 @@ setup_sha256 = "7d3654531c32d941b8cae81c4137fc542172bfa9635f169cb392f245a0a12bcb
 setup_args = ["/S"]
 windows_version = "win11"
 args = ["-cef-disable-gpu"]
-registry = []
-revision = 1
+registry = [
+  { key = 'HKEY_CURRENT_USER\Software\Wine\AppDefaults\steamwebhelper.exe\DllOverrides', name = "winmm", type = "REG_SZ", value = "native,builtin" },
+]
+revision = 2
 
 # ---------------------------------------------------------------------------
 # Dependencies (`windoof deps <name> <verb>`)

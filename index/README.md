@@ -74,12 +74,12 @@ prefix_from_runtime = [ { from = "lib/wine/x86_64-windows/winmm.dll", to = "x86_
 
 A profile is a named set of graphics components that are used together,
 with optional filters per component. The Steam prefix uses the profile
-`steam` (since version 10):
+`steam` (since version 10; `steam-webhelper` was added in version 11):
 
 ```toml
 [[profile]]
 name = "steam"
-components = ["dxmt", "dxvk", "kosmickrisp"]
+components = ["dxmt", "dxvk", "kosmickrisp", "steam-webhelper"]
 dxvk = { prefix_dlls = ["d3d8.dll", "d3d9.dll"], overrides = ["d3d8", "d3d9"] }
 ```
 
@@ -90,6 +90,11 @@ dxvk = { prefix_dlls = ["d3d8.dll", "d3d9.dll"], overrides = ["d3d8", "d3d9"] }
   all of its DLLs and overrides are used.
 - A prefix pins the profile when it is set up. A changed profile in a later
   index only reaches it with `windoof upgrade steam`.
+- `steam-webhelper` (from `windoof-wine/steamfix`, release `whfix-1`) is a
+  `winmm.dll` proxy that adds `--in-process-gpu` to Steam's browser, so
+  Steam's window is drawn on macOS. It is turned on only for
+  `steamwebhelper.exe` by the AppDefaults value in `[steam].registry`
+  (revision 2).
 
 ## Steam (`[steam]`)
 
