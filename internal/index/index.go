@@ -79,8 +79,12 @@ type DepManifest struct {
 	Verb, URL, SHA256 string
 	Kind              string // "exe" or "msi"
 	Extract           bool
-	Run               string
-	Args              []string
+	// UnpackArgs, when set, makes a self-extracting installer unpack itself
+	// first: it runs with these args ("{dir}" becomes the unpack folder as a
+	// Windows path), then Run (relative to that folder) runs with Args.
+	UnpackArgs []string `toml:"unpack_args"`
+	Run        string
+	Args       []string
 }
 
 // Index is the loaded index.
@@ -179,7 +183,18 @@ func checkDep(d DepManifest) error {
 	if err := checkName(what, d.Verb); err != nil {
 		return err
 	}
-	return checkSHA(what, d.SHA256)
+	if err := checkSHA(what, d.SHA256); err != nil {
+		return err
+	}
+	if len(d.UnpackArgs) > 0 {
+		if d.Extract || d.Kind == "msi" || d.Run == "" || !slices.ContainsFunc(d.UnpackArgs, func(a string) bool { return strings.Contains(a, "{dir}") }) {
+			return ui.ErrIndexDepUnpack(d.Verb)
+		}
+		if err := checkRel(what, d.Run); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // keepValid removes the entries that check rejects and collects its errors.

@@ -219,6 +219,60 @@ func TestInstallExtract(t *testing.T) {
 	}
 }
 
+func TestInstallSelfExtractThenRun(t *testing.T) {
+	f := newFixture(t, nil)
+	url, sha := f.serve("/directx_Jun2010_redist.exe", []byte("MZ"))
+	f.inst.Index.DepList = []index.DepManifest{{Verb: "d3dx9", URL: url, SHA256: sha, Kind: "exe",
+		UnpackArgs: []string{"/Q", "/T:{dir}"}, Run: "DXSETUP.exe", Args: []string{"/silent"}}}
+	st := &prefix.State{}
+	if err := f.inst.Install(context.Background(), "d3dx9", st, f.w); err != nil {
+		t.Fatal(err)
+	}
+	var calls [][]string
+	for _, c := range f.calls() {
+		if !slices.Equal(c, []string{"-w"}) { // wineserver -w
+			calls = append(calls, c)
+		}
+	}
+	if len(calls) != 2 {
+		t.Fatalf("want 2 calls, got %v", calls)
+	}
+	unpack, run := calls[0], calls[1]
+	if len(unpack) != 3 || filepath.Base(unpack[0]) != "directx_Jun2010_redist.exe" || unpack[1] != "/Q" ||
+		!strings.HasPrefix(unpack[2], `/T:Z:\`) {
+		t.Errorf("unpack call: %v", unpack)
+	}
+	if len(run) != 2 || filepath.Base(run[0]) != "DXSETUP.exe" || !strings.HasPrefix(run[0], f.tmp) || run[1] != "/silent" {
+		t.Errorf("run call: %v", run)
+	}
+	// The unpack folder in the /T: argument is the folder the second call runs from.
+	if got, want := unpack[2][len("/T:"):], wine.ZPath(filepath.Dir(run[0])); got != want {
+		t.Errorf("unpack dir %q, run dir %q", got, want)
+	}
+	if !slices.Equal(st.Deps, []string{"d3dx9"}) {
+		t.Errorf("deps: %v", st.Deps)
+	}
+	if left, _ := os.ReadDir(f.tmp); len(left) != 0 {
+		t.Errorf("temp dir not cleaned: %v", left)
+	}
+}
+
+func TestInstallSelfExtractRejectsBadRun(t *testing.T) {
+	for _, run := range []string{"", "../evil.exe", "/bin/sh", "a/../../x", `..\evil.exe`, `C:\x.exe`} {
+		f := newFixture(t, nil)
+		url, sha := f.serve("/dx.exe", []byte("MZ"))
+		f.inst.Index.DepList = []index.DepManifest{{Verb: "d", URL: url, SHA256: sha, Kind: "exe",
+			UnpackArgs: []string{"/Q", "/T:{dir}"}, Run: run}}
+		st := &prefix.State{}
+		if err := f.inst.Install(context.Background(), "d", st, f.w); err == nil {
+			t.Errorf("run %q: want error", run)
+		}
+		if len(f.calls()) != 0 || len(st.Deps) != 0 {
+			t.Errorf("run %q: calls %v deps %v", run, f.calls(), st.Deps)
+		}
+	}
+}
+
 func TestInstallRejectsBadRun(t *testing.T) {
 	for _, run := range []string{"../evil.exe", "/bin/sh", "a/../../x"} {
 		f := newFixture(t, nil)

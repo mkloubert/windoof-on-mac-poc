@@ -305,6 +305,12 @@ func ErrUnknownVerbNamed(verb string) error {
 func ErrDepStep(verb, step string, err error) error {
 	return &stepError{fmt.Sprintf("dependency %s: %s failed: %v", verb, step, err), err}
 }
+
+// ErrIndexDepUnpack means a dependency entry uses unpack_args in a way that
+// cannot work.
+func ErrIndexDepUnpack(verb string) error {
+	return fmt.Errorf("index: dependency %s: unpack_args needs kind exe, no extract, a run file and \"{dir}\" in one of the args", verb)
+}
 func ErrDepRunPath(verb, run string) error {
 	return fmt.Errorf("dependency %s: run path %q must be relative and stay inside the archive", verb, run)
 }

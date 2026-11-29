@@ -389,3 +389,51 @@ func TestEnsureBadSignatureWithCacheWarnsDistinctly(t *testing.T) {
 		t.Fatalf("warn %q, err %v", warn, err)
 	}
 }
+
+func TestLoadChecksDepUnpackArgs(t *testing.T) {
+	sha := strings.Repeat("a", 64)
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "index.toml"), []byte(`version = 1
+[[dep]]
+verb = "good"
+url = "u"
+sha256 = "`+sha+`"
+kind = "exe"
+unpack_args = ["/Q", "/T:{dir}"]
+run = "DXSETUP.exe"
+[[dep]]
+verb = "nodir"
+url = "u"
+sha256 = "`+sha+`"
+kind = "exe"
+unpack_args = ["/Q"]
+run = "DXSETUP.exe"
+[[dep]]
+verb = "norun"
+url = "u"
+sha256 = "`+sha+`"
+kind = "exe"
+unpack_args = ["/T:{dir}"]
+[[dep]]
+verb = "escape"
+url = "u"
+sha256 = "`+sha+`"
+kind = "exe"
+unpack_args = ["/T:{dir}"]
+run = "../x.exe"
+[[dep]]
+verb = "msi"
+url = "u"
+sha256 = "`+sha+`"
+kind = "msi"
+unpack_args = ["/T:{dir}"]
+run = "a.exe"
+`), 0o644)
+	idx, errs := Load(dir, "")
+	if len(errs) != 4 {
+		t.Errorf("got %d errors, want 4: %v", len(errs), errs)
+	}
+	if len(idx.DepList) != 1 || idx.DepList[0].Verb != "good" || len(idx.DepList[0].UnpackArgs) != 2 {
+		t.Errorf("deps %+v", idx.DepList)
+	}
+}

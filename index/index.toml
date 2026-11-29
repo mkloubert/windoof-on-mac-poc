@@ -12,7 +12,7 @@
 #
 # Raise `version` by one each time you publish a new index.
 
-version = 7
+version = 8
 
 # ---------------------------------------------------------------------------
 # Runtimes (Wine builds)
@@ -250,3 +250,16 @@ url = "https://download.visualstudio.microsoft.com/download/pr/e9604e21-4b79-409
 sha256 = "0c09f2611660441084ce0df425c51c11e147e6447963c3690f97e0b25c55ed64"
 kind = "exe"
 args = ["/install", "/quiet", "/norestart"]
+
+# DirectX End-User Runtimes (June 2010) from Microsoft: the real d3dx9_*,
+# d3dx10_*, d3dx11_*, xinput, xact and d3dcompiler_43 DLLs. Wine's own d3dx9
+# cannot compile text (ASCII) effects yet, which some games need.
+# The package unpacks itself (/Q /T:dir), then DXSETUP.exe installs silently.
+[[dep]]
+verb = "d3dx9"
+url = "https://download.microsoft.com/download/8/4/A/84A35BF1-DAFE-4AE8-82AF-AD2AE20B6B14/directx_Jun2010_redist.exe"
+sha256 = "053f76dcbb28802e23341b6a787e3b0791c0fa5c8d4d011b1044172dbf89c73b"
+kind = "exe"
+unpack_args = ["/Q", "/T:{dir}"]
+run = "DXSETUP.exe"
+args = ["/silent"]

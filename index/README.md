@@ -34,3 +34,17 @@ windoof checks the signature with the public key built into it
 - Deps: `vcrun2022`. Other verbs fall back to winetricks, if it is installed.
 
 Not yet tested on a real Mac: the DXMT file mapping into the runtime overlay.
+
+## Dependency entries (`[[dep]]`)
+
+Several entries with the same `verb` run in order. Each one downloads `url`
+(checked against `sha256`) and then:
+
+- `kind = "msi"`: runs `msiexec /i <file> /qn`.
+- `kind = "exe"`: runs the file with `args`.
+- `extract = true` + `run`: unpacks a zip/tar archive and runs `run` (a path
+  inside the archive) with `args`.
+- `unpack_args` + `run`: for self-extracting installers such as Microsoft's
+  DirectX redistributable. The file first runs with `unpack_args`, where
+  `{dir}` becomes the unpack folder (a Windows path), then `run` (relative to
+  that folder) runs with `args`. Example: verb `d3dx9`.

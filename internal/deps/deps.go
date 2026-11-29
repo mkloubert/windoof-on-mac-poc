@@ -76,7 +76,7 @@ func (in Installer) installEntry(ctx context.Context, verb string, m index.DepMa
 	if err != nil {
 		return err
 	}
-	if m.Extract && (filepath.IsAbs(m.Run) || strings.HasPrefix(m.Run, "/") || !filepath.IsLocal(m.Run)) {
+	if (m.Extract || len(m.UnpackArgs) > 0) && (m.Run == "" || filepath.IsAbs(m.Run) || strings.HasPrefix(m.Run, "/") || strings.ContainsAny(m.Run, `\:`) || !filepath.IsLocal(m.Run)) {
 		return ui.ErrDepRunPath(verb, m.Run)
 	}
 	tmp := in.TmpDir
@@ -94,6 +94,25 @@ func (in Installer) installEntry(ctx context.Context, verb string, m index.DepMa
 		root := filepath.Join(work, "x")
 		if err := download.Extract(file, root, ""); err != nil {
 			return err
+		}
+		args = append([]string{filepath.Join(root, m.Run)}, m.Args...)
+	case len(m.UnpackArgs) > 0:
+		// A self-extracting installer: unpack it with its own switches, then
+		// run the real setup from the unpacked files.
+		root := filepath.Join(work, "x")
+		if err := os.MkdirAll(root, 0o755); err != nil {
+			return err
+		}
+		named := filepath.Join(work, runName(verb, m))
+		if err := linkOrCopy(file, named); err != nil {
+			return err
+		}
+		unpack := []string{named}
+		for _, a := range m.UnpackArgs {
+			unpack = append(unpack, strings.ReplaceAll(a, "{dir}", wine.ZPath(root)))
+		}
+		if err := wine.InstallerResult(w.Command(ctx, unpack...).Run()); err != nil {
+			return ui.ErrDepStep(verb, "wine", err)
 		}
 		args = append([]string{filepath.Join(root, m.Run)}, m.Args...)
 	default:
