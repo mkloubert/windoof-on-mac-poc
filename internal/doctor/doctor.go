@@ -20,6 +20,7 @@ package doctor
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -38,6 +39,7 @@ const (
 	NameRosetta      = ui.DoctorNameRosetta
 	NameRuntimes     = ui.DoctorNameRuntimes
 	NameD3DMetal     = ui.DoctorNameD3DMetal
+	NameInnoextract  = ui.DoctorNameInnoextract
 	NameQuarantine   = ui.DoctorNameQuarantine
 	NameDisk         = ui.DoctorNameDisk
 )
@@ -53,6 +55,7 @@ type System interface {
 	MacOSVersion() (string, error)
 	AppleSilicon() bool
 	Rosetta() bool
+	Innoextract() (version string, ok bool)
 	FreeBytes(path string) (uint64, error)
 	HasQuarantine(dir string) bool
 	ClearQuarantine(dir string) error
@@ -84,6 +87,7 @@ func Run(sys System, l paths.Layout, ix *index.Index, rts runtime.Store, comps c
 		checkRosetta(sys, ix, rts),
 		checkRuntimes(rtIDs),
 		checkD3DMetal(comps),
+		checkInnoextract(sys),
 		checkQuarantine(sys, l, rtIDs),
 		checkDisk(sys, l),
 	}
@@ -188,6 +192,28 @@ func checkD3DMetal(comps component.Store) Check {
 		return Check{Name: NameD3DMetal, Detail: ui.DoctorD3DMetalOK}
 	}
 	return Check{Name: NameD3DMetal, Level: Warn, Detail: ui.DoctorD3DMetalWarn, Fix: ui.DoctorD3DMetalFix}
+}
+
+func checkInnoextract(sys System) Check {
+	if v, ok := sys.Innoextract(); ok {
+		return Check{Name: NameInnoextract, Detail: ui.DoctorInnoextractOK(v)}
+	}
+	return Check{Name: NameInnoextract, Level: Warn, Detail: ui.DoctorInnoextractMissing, Fix: ui.DoctorInnoextractFix}
+}
+
+// findInnoextract looks for innoextract in PATH and returns the first line
+// of `innoextract --version`.
+func findInnoextract() (string, bool) {
+	tool, err := exec.LookPath("innoextract")
+	if err != nil {
+		return "", false
+	}
+	b, _ := exec.Command(tool, "--version").Output()
+	line, _, _ := strings.Cut(strings.TrimSpace(string(b)), "\n")
+	if line == "" {
+		line = "innoextract"
+	}
+	return line, true
 }
 
 // installedDirs lists the directories of all installed runtimes and components.

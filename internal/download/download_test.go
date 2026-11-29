@@ -305,3 +305,21 @@ func TestExtractFrameworkStyleSymlinks(t *testing.T) {
 		t.Fatalf("%q %v", b, err)
 	}
 }
+
+func TestVerifySymlinksRejectsEscape(t *testing.T) {
+	cases := map[string]string{
+		"relative dot-dot": "../x",
+		"absolute target":  "/etc/passwd",
+	}
+	for name, target := range cases {
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			if err := os.Symlink(target, filepath.Join(root, "link")); err != nil {
+				t.Fatal(err)
+			}
+			if err := VerifySymlinks(root); err == nil {
+				t.Fatalf("link to %q was accepted", target)
+			}
+		})
+	}
+}

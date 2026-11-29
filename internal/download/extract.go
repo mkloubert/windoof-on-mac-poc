@@ -64,7 +64,7 @@ func Extract(archive, dest, root string) (err error) {
 	if root != "" && !x.found {
 		return ui.ErrExtract(archive, ui.ErrExtractRootEmpty(root))
 	}
-	if err = verifySymlinks(tmp); err != nil {
+	if err = VerifySymlinks(tmp); err != nil {
 		return ui.ErrExtract(archive, err)
 	}
 	return os.Rename(tmp, dest)
@@ -74,10 +74,10 @@ func inside(base, p string) bool {
 	return p == base || strings.HasPrefix(p, base+string(filepath.Separator))
 }
 
-// verifySymlinks resolves every symlink under root component by component, the
+// VerifySymlinks resolves every symlink under root component by component, the
 // way the OS does (".." applies to the physically resolved path), and rejects
 // any that leaves root. Dangling links are fine while they stay inside.
-func verifySymlinks(root string) error {
+func VerifySymlinks(root string) error {
 	base, err := filepath.EvalSymlinks(root)
 	if err != nil {
 		return err

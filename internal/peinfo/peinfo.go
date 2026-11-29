@@ -19,7 +19,10 @@
 package peinfo
 
 import (
+	"bytes"
 	"debug/pe"
+	"io"
+	"os"
 	"strings"
 
 	sw "github.com/saferwall/pe"
@@ -117,4 +120,84 @@ func parseImportsAndProduct(path string, wantImports bool) (imports []string, pr
 		product = vr["ProductName"]
 	}
 	return imports, product, nil
+}
+
+// innoMagic is the signature of the Inno Setup loader offset table.
+var innoMagic = []byte("rDlPtS")
+
+// innoScanLimit is how many bytes from the file start are scanned for innoMagic.
+const innoScanLimit = 8 << 20
+
+// IsInnoSetup reports whether the file at path looks like an Inno Setup
+// installer. It checks the version resource first, then scans the start of
+// the file for the loader signature. A file that is not a valid PE is not an
+// error and gives false. An error means the file could not be read.
+func IsInnoSetup(path string) (bool, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return false, err
+	}
+	defer f.Close()
+	if innoVersionInfo(path) {
+		return true, nil
+	}
+	return scanForMagic(f, innoMagic, innoScanLimit)
+}
+
+// innoVersionInfo checks the version resource for "Inno Setup". Any parse
+// failure, including a panic, gives false.
+func innoVersionInfo(path string) (found bool) {
+	defer func() {
+		if recover() != nil {
+			found = false
+		}
+	}()
+	f, err := sw.New(path, &sw.Options{})
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	if err := f.Parse(); err != nil {
+		return false
+	}
+	vr, err := f.ParseVersionResources()
+	if err != nil {
+		return false
+	}
+	return hasInnoText(vr)
+}
+
+// hasInnoText reports whether a version resource names Inno Setup.
+func hasInnoText(vr map[string]string) bool {
+	for _, key := range []string{"Comments", "FileDescription", "ProductName"} {
+		if strings.Contains(strings.ToLower(vr[key]), "inno setup") {
+			return true
+		}
+	}
+	return false
+}
+
+// scanForMagic looks for magic in the first limit bytes of r. It reads in
+// chunks and keeps a tail so matches across chunk borders are found.
+func scanForMagic(r io.Reader, magic []byte, limit int64) (bool, error) {
+	r = io.LimitReader(r, limit)
+	const chunk = 64 << 10
+	buf := make([]byte, 0, chunk+len(magic))
+	tmp := make([]byte, chunk)
+	for {
+		n, err := r.Read(tmp)
+		buf = append(buf, tmp[:n]...)
+		if bytes.Contains(buf, magic) {
+			return true, nil
+		}
+		if keep := len(magic) - 1; len(buf) > keep {
+			buf = append(buf[:0], buf[len(buf)-keep:]...)
+		}
+		if err == io.EOF {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+	}
 }

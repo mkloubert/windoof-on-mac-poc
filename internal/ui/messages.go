@@ -368,13 +368,47 @@ func MsgInstallRegistered(name, winPath string) string {
 }
 func MsgInstallChoose() string { return "Several new programs were found. Which one starts the app?" }
 func MsgInstallChooseNone() string {
-	return "No new shortcut was found."
+	return "No program to start was found."
 }
 func MsgInstallAskPath() string {
 	return "Windows path of the program (for example C:\\Games\\game.exe): "
 }
 func MsgInstallAskNumber(n int) string {
 	return fmt.Sprintf("Number (1-%d): ", n)
+}
+
+// Inno Setup (GOG) installers.
+func MsgInstallUnpacking(setup, prefix string) string {
+	return "Unpacking " + setup + " with innoextract into prefix " + prefix
+}
+
+var errInnoextractMissing = errors.New("this is an Inno Setup (GOG) installer, but innoextract was not found: install it with `brew install innoextract`, or pass --run-installer to run the setup in Wine")
+
+// ErrInnoextractMissing means innoextract is not in PATH.
+func ErrInnoextractMissing() error { return errInnoextractMissing }
+func ErrInnoUnsupported(version string) error {
+	return fmt.Errorf("%s cannot read this Inno Setup installer: install a newer innoextract (`brew upgrade innoextract`), or pass --run-installer to run the setup in Wine", version)
+}
+func ErrInnoCheck(err error) error {
+	return fmt.Errorf("cannot check whether the setup is an Inno Setup installer: %w", err)
+}
+
+// ErrTargetExists means the install target folder is already there.
+var ErrTargetExists = errors.New("target folder exists")
+
+func ErrInstallTargetExists(path string) error {
+	return fmt.Errorf("%w: %s", ErrTargetExists, path)
+}
+
+var errInnoNoApp = errors.New("innoextract found no program files (no app folder) in the installer")
+
+// ErrInnoNoApp means there is no app folder after unpacking.
+func ErrInnoNoApp() error { return errInnoNoApp }
+func ErrInnoNoTitle(name string) error {
+	return fmt.Errorf("cannot make a folder name for the game from %q", name)
+}
+func MsgInnoArguments(args string) string {
+	return "windoof: the GOG play task has arguments that are not used: " + args
 }
 
 const (
@@ -445,24 +479,28 @@ const (
 	DoctorNameRosetta      = "Rosetta 2"
 	DoctorNameRuntimes     = "Runtimes"
 	DoctorNameD3DMetal     = "D3DMetal"
+	DoctorNameInnoextract  = "innoextract"
 	DoctorNameQuarantine   = "Quarantine"
 	DoctorNameDisk         = "Free disk space"
 
-	DoctorAppleSiliconOK   = "yes"
-	DoctorAppleSiliconFail = "windoof needs an Apple Silicon Mac"
-	DoctorRosettaOK        = "installed"
-	DoctorRosettaNotNeeded = "not needed by the default runtime"
-	DoctorRosettaFail      = "the default runtime needs Rosetta 2, but it is not installed"
-	DoctorRosettaUnknown   = "not installed; the default runtime is not known yet (no index), and the current Wine builds need Rosetta 2"
-	DoctorRosettaFix       = "softwareupdate --install-rosetta --agree-to-license"
-	DoctorRuntimesNone     = "no runtime installed yet; the default runtime is downloaded on the first run"
-	DoctorD3DMetalOK       = "imported"
-	DoctorD3DMetalWarn     = "not imported; D3DMetal is not downloaded by windoof"
-	DoctorD3DMetalFix      = "windoof setup-gptk"
-	DoctorQuarantineNone   = "nothing to clear"
+	DoctorAppleSiliconOK     = "yes"
+	DoctorAppleSiliconFail   = "windoof needs an Apple Silicon Mac"
+	DoctorRosettaOK          = "installed"
+	DoctorRosettaNotNeeded   = "not needed by the default runtime"
+	DoctorRosettaFail        = "the default runtime needs Rosetta 2, but it is not installed"
+	DoctorRosettaUnknown     = "not installed; the default runtime is not known yet (no index), and the current Wine builds need Rosetta 2"
+	DoctorRosettaFix         = "softwareupdate --install-rosetta --agree-to-license"
+	DoctorRuntimesNone       = "no runtime installed yet; the default runtime is downloaded on the first run"
+	DoctorD3DMetalOK         = "imported"
+	DoctorD3DMetalWarn       = "not imported; D3DMetal is not downloaded by windoof"
+	DoctorD3DMetalFix        = "windoof setup-gptk"
+	DoctorInnoextractMissing = "not found; only needed for GOG installers"
+	DoctorInnoextractFix     = "brew install innoextract"
+	DoctorQuarantineNone     = "nothing to clear"
 )
 
-func DoctorMacOSOK(v string) string { return v }
+func DoctorInnoextractOK(version string) string { return version }
+func DoctorMacOSOK(v string) string             { return v }
 func DoctorMacOSTooOld(v string) string {
 	return v + " is too old; macOS 26 or newer is needed"
 }

@@ -39,6 +39,7 @@ type fakeSystem struct {
 	free       uint64
 	quarantine map[string]bool
 	cleared    []string
+	inno       string
 }
 
 func (f *fakeSystem) MacOSVersion() (string, error) {
@@ -47,6 +48,7 @@ func (f *fakeSystem) MacOSVersion() (string, error) {
 	}
 	return f.version, nil
 }
+func (f *fakeSystem) Innoextract() (string, bool)      { return f.inno, f.inno != "" }
 func (f *fakeSystem) AppleSilicon() bool               { return f.arm }
 func (f *fakeSystem) Rosetta() bool                    { return f.rosetta }
 func (f *fakeSystem) FreeBytes(string) (uint64, error) { return f.free, nil }
@@ -253,8 +255,26 @@ func TestDoctorOrder(t *testing.T) {
 	for _, c := range doctor.Run(goodSystem(), e.layout, e.ix, e.rts, e.comps) {
 		names = append(names, c.Name)
 	}
-	want := []string{doctor.NameMacOS, doctor.NameAppleSilicon, doctor.NameRosetta, doctor.NameRuntimes, doctor.NameD3DMetal, doctor.NameQuarantine, doctor.NameDisk}
+	want := []string{doctor.NameMacOS, doctor.NameAppleSilicon, doctor.NameRosetta, doctor.NameRuntimes, doctor.NameD3DMetal, doctor.NameInnoextract, doctor.NameQuarantine, doctor.NameDisk}
 	if strings.Join(names, ",") != strings.Join(want, ",") {
 		t.Errorf("order %v", names)
+	}
+}
+
+func TestInnoextractFound(t *testing.T) {
+	e := newEnv(t, false)
+	s := goodSystem()
+	s.inno = "innoextract 1.9"
+	got := find(t, doctor.Run(s, e.layout, e.ix, e.rts, e.comps), doctor.NameInnoextract)
+	if got.Level != doctor.OK || !strings.Contains(got.Detail, "1.9") {
+		t.Errorf("got %+v", got)
+	}
+}
+
+func TestInnoextractMissing(t *testing.T) {
+	e := newEnv(t, false)
+	got := find(t, doctor.Run(goodSystem(), e.layout, e.ix, e.rts, e.comps), doctor.NameInnoextract)
+	if got.Level != doctor.Warn || !strings.Contains(got.Fix, "brew install innoextract") {
+		t.Errorf("got %+v", got)
 	}
 }

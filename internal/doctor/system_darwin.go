@@ -100,3 +100,6 @@ func (Mac) ClearQuarantine(dir string) error {
 		return nil
 	})
 }
+
+// Innoextract looks for innoextract in PATH.
+func (Mac) Innoextract() (string, bool) { return findInnoextract() }

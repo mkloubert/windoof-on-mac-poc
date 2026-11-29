@@ -112,12 +112,22 @@ func newTargets(before, after map[string]string) []string {
 	return out
 }
 
+// Options changes how Run installs.
+type Options struct {
+	// RunInstaller runs the setup in Wine even for Inno Setup installers.
+	RunInstaller bool
+	// LookPath finds innoextract. nil means exec.LookPath.
+	LookPath func(string) (string, error)
+}
+
 // Run installs setup (an .exe or .msi) into the prefix name and registers the
 // installed program as the app name. The prefix lock is held for the whole
-// installation. choose is called when the program is not clear: with the
-// sorted options if there are several, with nil if there is none (the answer
-// is then a Windows path that must exist).
-func Run(ctx context.Context, d launch.Deps, setup, name string, choose func(opts []string) (string, error)) (apps.App, error) {
+// installation. An Inno Setup (GOG) installer is unpacked with innoextract
+// instead of run in Wine, unless opts.RunInstaller is set. choose is called
+// when the program is not clear: with the sorted options if there are
+// several, with nil if there is none (the answer is then a Windows path that
+// must exist).
+func Run(ctx context.Context, d launch.Deps, setup, name string, choose func(opts []string) (string, error), opts Options) (apps.App, error) {
 	if err := prefix.ValidName(name); err != nil {
 		return apps.App{}, err
 	}
@@ -133,29 +143,66 @@ func Run(ctx context.Context, d launch.Deps, setup, name string, choose func(opt
 		return apps.App{}, err
 	}
 	defer logFile.Close()
-	app, err := run(ctx, d, setup, name, choose, logFile)
+	app, err := run(ctx, d, setup, name, choose, opts, logFile)
 	return app, ui.WithLog(err, logFile.Name())
 }
 
-func run(ctx context.Context, d launch.Deps, setup, name string, choose func(opts []string) (string, error), logFile *os.File) (apps.App, error) {
+func run(ctx context.Context, d launch.Deps, setup, name string, choose func(opts []string) (string, error), o Options, logFile *os.File) (apps.App, error) {
+	// Check for innoextract before Prepare, so that no prefix is made when
+	// it is missing.
+	tool, err := innoTool(ctx, setup, o, logFile)
+	if err != nil {
+		return apps.App{}, err
+	}
 	st, rt, release, err := launch.Prepare(ctx, d, name, "", "app", logFile)
 	if err != nil {
 		return apps.App{}, err
 	}
 	defer release()
 	prefixDir := d.Layout.Prefix(name)
-	before, err := Shortcuts(prefixDir)
-	if err != nil {
-		return apps.App{}, err
-	}
-
-	w := wine.Env{Runtime: rt, Prefix: prefixDir, Log: logFile}
-	if st.WoW64New {
-		w.Arch = "wow64"
-	}
 	var out io.Writer = io.Discard
 	if d.Out != nil {
 		out = d.Out
+	}
+
+	var app apps.App
+	register := func(winPath string, opts []string) error {
+		if winPath == "" {
+			var err error
+			if winPath, err = pick(prefixDir, opts, choose); err != nil {
+				return err
+			}
+		}
+		app = apps.App{Name: name, Prefix: name, WinPath: winPath}
+		return d.Apps.Put(app)
+	}
+	if tool != "" {
+		if _, err := io.WriteString(out, ui.MsgInstallUnpacking(setup, name)+"\n"+ui.MsgRunLog(logFile.Name())+"\n"); err != nil {
+			return apps.App{}, err
+		}
+		// On an error, unpackInno takes the game files back out.
+		err = unpackInno(ctx, tool, setup, prefixDir, name, logFile, register)
+	} else {
+		w := wine.Env{Runtime: rt, Prefix: prefixDir, Log: logFile}
+		if st.WoW64New {
+			w.Arch = "wow64"
+		}
+		var opts []string
+		if opts, err = runSetup(ctx, w, setup, name, out, logFile.Name()); err == nil {
+			err = register("", opts)
+		}
+	}
+	if err != nil {
+		return apps.App{}, err
+	}
+	return app, nil
+}
+
+// runSetup runs setup in Wine and returns the targets of the new shortcuts.
+func runSetup(ctx context.Context, w wine.Env, setup, name string, out io.Writer, logPath string) ([]string, error) {
+	before, err := Shortcuts(w.Prefix)
+	if err != nil {
+		return nil, err
 	}
 	argv := []string{setup}
 	if strings.EqualFold(filepath.Ext(setup), ".msi") {
@@ -163,43 +210,41 @@ func run(ctx context.Context, d launch.Deps, setup, name string, choose func(opt
 	}
 	cmd := w.Command(ctx, argv...)
 	cmd.Dir = filepath.Dir(setup)
-	if _, err := io.WriteString(out, ui.MsgInstallRunning(setup, name)+"\n"+ui.MsgRunLog(logFile.Name())+"\n"); err != nil {
-		return apps.App{}, err
+	if _, err := io.WriteString(out, ui.MsgInstallRunning(setup, name)+"\n"+ui.MsgRunLog(logPath)+"\n"); err != nil {
+		return nil, err
 	}
 	if err := wine.InstallerResult(cmd.Run()); err != nil {
-		return apps.App{}, ui.ErrPrefixStep("setup", err)
+		return nil, ui.ErrPrefixStep("setup", err)
 	}
 	// Installers may start helper processes that outlive the setup.
 	if err := w.Server(ctx, "-w").Run(); err != nil {
-		return apps.App{}, ui.ErrPrefixStep("wineserver -w", err)
+		return nil, ui.ErrPrefixStep("wineserver -w", err)
 	}
-
-	after, err := Shortcuts(prefixDir)
+	after, err := Shortcuts(w.Prefix)
 	if err != nil {
-		return apps.App{}, err
+		return nil, err
 	}
-	opts := newTargets(before, after)
-	var winPath string
+	return newTargets(before, after), nil
+}
+
+// pick returns the program to register. One option is taken without a
+// question. With none, choose gets nil and its answer must exist.
+func pick(prefixDir string, opts []string, choose func(opts []string) (string, error)) (string, error) {
 	switch len(opts) {
 	case 1:
-		winPath = opts[0]
+		return opts[0], nil
 	case 0:
-		if winPath, err = choose(nil); err != nil {
-			return apps.App{}, err
+		winPath, err := choose(nil)
+		if err != nil {
+			return "", err
 		}
 		if _, err := apps.WinToUnix(prefixDir, winPath); err != nil {
-			return apps.App{}, err
+			return "", err
 		}
+		return winPath, nil
 	default:
-		if winPath, err = choose(opts); err != nil {
-			return apps.App{}, err
-		}
+		return choose(opts)
 	}
-	app := apps.App{Name: name, Prefix: name, WinPath: winPath}
-	if err := d.Apps.Put(app); err != nil {
-		return apps.App{}, err
-	}
-	return app, nil
 }
 
 // SetExe registers winPath as the program of the app name. The prefix name

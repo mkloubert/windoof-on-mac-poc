@@ -44,6 +44,8 @@ windoof run x                     # start the installed app
 - `setup-gptk [path]`: import D3DMetal from a Game Porting Toolkit you provide
 - `run <exe|name> [-- args...]`: start a Windows program (`--gfx`, `--prefix`, `--runtime`)
 - `install [setup] --name <name>`: run a setup program in its own prefix and register the app
+
+  GOG offline installers (`setup_<game>_<version>.exe` with `-1.bin`, `-2.bin`, ...) are Inno Setup installers. windoof does not run them in Wine. It unpacks them with `innoextract` into the prefix at `C:\GOG Games\<Title>` and registers the game's main exe from GOG's `goggame-*.info` file (if several exe files are found, it asks). Install innoextract with `brew install innoextract`. The `-N.bin` parts must be in the same folder as the setup. If innoextract is missing or too old for the installer, `install` stops before it creates the prefix. `doctor` shows whether innoextract is found. Use `--run-installer` to run the setup in Wine as before. `--exe` still wins over what was found. If a step fails after unpacking, the game folder is removed, so you can retry. An existing game folder is never overwritten. See `docs/superpowers/specs/2026-11-29-gog-innoextract-design.md`.
 - `list`: list prefixes and installed apps
 - `rm <name>`: remove a prefix with its apps and logs
 - `shell <name> [winecfg|regedit|cmd|explorer]`: open a Wine tool in a prefix

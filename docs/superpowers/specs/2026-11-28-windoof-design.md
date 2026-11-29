@@ -121,6 +121,8 @@ A prefix remembers which runtime ID it was created with. The runtime of an exist
 
 `windoof install setup.exe --name X` creates the named prefix X, runs the installer, and then finds the main exe that was started. Method: compare the Start menu shortcuts (`.lnk`) in the prefix before and after the installation. If there is exactly one new shortcut, its target is registered. If there are several, windoof asks interactively. If there are none, it asks for a path. The entry can also be set by hand with `windoof install --name X --exe 'C:\…\game.exe'`.
 
+Inno Setup installers (for example GOG offline installers) are not run in Wine by default. windoof unpacks them with `innoextract` into `drive_c/GOG Games/<Title>` and registers the main exe from `goggame-*.info`. See `2026-11-29-gog-innoextract-design.md` in this folder. `--run-installer` keeps the old way (run the setup in Wine).
+
 ### 6.5 Graphics Backend Choice
 
 Automatic (`--gfx auto`), by analyzing the PE import table of the exe with Go `debug/pe`:

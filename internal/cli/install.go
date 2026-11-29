@@ -84,7 +84,8 @@ func newInstall() *cobra.Command {
 			if exe != "" {
 				choose = func([]string) (string, error) { return exe, nil }
 			}
-			app, err := install.Run(cmd.Context(), d, args[0], name, choose)
+			runInstaller, _ := cmd.Flags().GetBool("run-installer")
+			app, err := install.Run(cmd.Context(), d, args[0], name, choose, install.Options{RunInstaller: runInstaller})
 			if err != nil {
 				return err
 			}
@@ -101,6 +102,7 @@ func newInstall() *cobra.Command {
 	}
 	cmd.Flags().String("name", "", "name of the app and its prefix")
 	cmd.Flags().String("exe", "", "Windows path of the program to start, for example C:\\Games\\game.exe")
+	cmd.Flags().Bool("run-installer", false, "run the setup program in Wine, even for Inno Setup (GOG) installers")
 	cmd.MarkFlagRequired("name")
 	return cmd
 }

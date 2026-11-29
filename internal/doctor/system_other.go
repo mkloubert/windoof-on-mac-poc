@@ -44,3 +44,6 @@ func (Other) HasQuarantine(string) bool { return false }
 
 // ClearQuarantine does nothing.
 func (Other) ClearQuarantine(string) error { return nil }
+
+// Innoextract looks for innoextract in PATH.
+func (Other) Innoextract() (string, bool) { return findInnoextract() }

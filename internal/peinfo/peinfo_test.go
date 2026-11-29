@@ -17,6 +17,7 @@
 package peinfo
 
 import (
+	"bytes"
 	"debug/pe"
 	"errors"
 	"os"
@@ -93,5 +94,87 @@ func TestReadCorruptImports(t *testing.T) {
 	}
 	if _, err := Read(bad); !errors.Is(err, ErrImports) {
 		t.Errorf("err = %v, want ErrImports", err)
+	}
+}
+
+func appendBytes(t *testing.T, src string, extra []byte) string {
+	t.Helper()
+	data, err := os.ReadFile(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(t.TempDir(), "setup.exe")
+	if err := os.WriteFile(out, append(data, extra...), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+func TestIsInnoSetupVersionComment(t *testing.T) {
+	// Building a PE with a version resource is not possible with the Go
+	// toolchain here, so the version text check is tested directly.
+	cases := []struct {
+		vr   map[string]string
+		want bool
+	}{
+		{map[string]string{"Comments": "This installation was built with Inno Setup."}, true},
+		{map[string]string{"FileDescription": "Game Setup (INNO SETUP)"}, true},
+		{map[string]string{"ProductName": "inno setup"}, true},
+		{map[string]string{"ProductName": "Some Game"}, false},
+		{nil, false},
+	}
+	for _, c := range cases {
+		if got := hasInnoText(c.vr); got != c.want {
+			t.Errorf("hasInnoText(%v) = %v, want %v", c.vr, got, c.want)
+		}
+	}
+}
+
+func TestIsInnoSetupLoaderMagic(t *testing.T) {
+	path := appendBytes(t, buildPE(t, "amd64"), []byte("xx rDlPtS yy"))
+	got, err := IsInnoSetup(path)
+	if err != nil || !got {
+		t.Errorf("IsInnoSetup = %v, %v; want true, nil", got, err)
+	}
+}
+
+func TestIsInnoSetupMagicAcrossChunkBorder(t *testing.T) {
+	data := bytes.Repeat([]byte{'a'}, 64<<10-3)
+	data = append(data, "rDlPtS"...)
+	got, err := scanForMagic(bytes.NewReader(data), innoMagic, innoScanLimit)
+	if err != nil || !got {
+		t.Errorf("scanForMagic = %v, %v; want true, nil", got, err)
+	}
+}
+
+func TestIsInnoSetupMagicBeyondLimit(t *testing.T) {
+	data := append(bytes.Repeat([]byte{'a'}, 100), "rDlPtS"...)
+	got, err := scanForMagic(bytes.NewReader(data), innoMagic, 50)
+	if err != nil || got {
+		t.Errorf("scanForMagic = %v, %v; want false, nil", got, err)
+	}
+}
+
+func TestIsInnoSetupPlainExe(t *testing.T) {
+	got, err := IsInnoSetup(buildPE(t, "amd64"))
+	if err != nil || got {
+		t.Errorf("IsInnoSetup = %v, %v; want false, nil", got, err)
+	}
+}
+
+func TestIsInnoSetupNotPE(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "note.txt")
+	if err := os.WriteFile(path, []byte("hello"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got, err := IsInnoSetup(path)
+	if err != nil || got {
+		t.Errorf("IsInnoSetup = %v, %v; want false, nil", got, err)
+	}
+}
+
+func TestIsInnoSetupMissingFile(t *testing.T) {
+	if _, err := IsInnoSetup(filepath.Join(t.TempDir(), "none.exe")); err == nil {
+		t.Error("want error for missing file")
 	}
 }
