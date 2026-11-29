@@ -144,6 +144,25 @@ backends = ["wined3d", "dxmt"]
 requires_rosetta = true
 min_macos = "26.0"
 
+# TODO: enable together with the kosmickrisp component below.
+# When enabling this, set default = false in windoof-wine-cx26.3.0-5 above, and raise version.
+# [[runtime]]
+# id = "windoof-wine-cx26.3.0-5-vk"
+# url = "https://github.com/mkloubert/windoof-wine/releases/download/cx26.3.0-5/windoof-wine-cx26.3.0-5-x86_64.tar.xz"
+# sha256 = "ff04e83d295b59ec08cc2a00ce37f56ff93b4588b7f080bc1818f7978fcd8968"
+# root = "wine"
+# wine_bin = "bin/wine"
+# wineserver_bin = "bin/wineserver"
+# arch = "x86_64"
+# default = true
+#
+# [runtime.capabilities]
+# wine_base = "cx26.3.0"
+# wow64_new = true
+# backends = ["wined3d", "dxmt", "dxvk", "vulkan"]
+# requires_rosetta = true
+# min_macos = "26.0"
+
 # ---------------------------------------------------------------------------
 # Graphics components
 # ---------------------------------------------------------------------------
@@ -189,6 +208,18 @@ root = "dxvk-3.2"
 default = true
 prefix_dlls = { x86_64 = ["x64/d3d8.dll", "x64/d3d9.dll", "x64/d3d10core.dll", "x64/d3d11.dll", "x64/dxgi.dll"], i386 = ["x32/d3d8.dll", "x32/d3d9.dll", "x32/d3d10core.dll", "x32/d3d11.dll", "x32/dxgi.dll"] }
 overrides = ["d3d8", "d3d9", "d3d10core", "d3d11", "dxgi"]
+
+# KosmicKrisp (Vulkan -> Metal, from Mesa), built by windoof-wine. Needs macOS 26+.
+# TODO: fill in sha256 after the first KosmicKrisp release, then remove the # signs.
+# [[component]]
+# name = "kosmickrisp"
+# version = "kk27.0.0-devel-681b4df-1"
+# source = "url"
+# url = "https://github.com/mkloubert/windoof-wine/releases/download/kk27.0.0-devel-681b4df-1/windoof-kosmickrisp-kk27.0.0-devel-681b4df-1-x86_64.tar.xz"
+# sha256 = "<sha256 from the release>"
+# root = "kosmickrisp"
+# default = true
+# env = { CX_LIBVULKAN = "{dir}/lib/libvulkan.1.dylib", CX_ACTIVE_GRAPHICS_BACKEND = "wined3d", VK_DRIVER_FILES = "{dir}/share/vulkan/icd.d/kosmickrisp_icd.json" }
 
 # D3DMetal (Direct3D 11/12 -> Metal) from Apple's Game Porting Toolkit.
 # Never downloaded. The user imports it with `windoof setup-gptk`.

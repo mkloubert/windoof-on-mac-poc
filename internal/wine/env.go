@@ -50,9 +50,13 @@ type Env struct {
 }
 
 // stripped reports whether an inherited variable must be removed.
+// WINE*, DYLD_*, VK_* (Vulkan loader: drivers, layers) and CX_* (CrossOver)
+// from the user's shell could change which Wine, driver or graphics backend
+// runs. Only windoof sets them (through Extra). MVK_* and DXVK_* stay: they
+// only tune a layer the user has chosen.
 func stripped(name string) bool {
 	return strings.HasPrefix(name, "WINE") || strings.HasPrefix(name, "DYLD_") ||
-		name == "VK_DRIVER_FILES" || name == "VK_ICD_FILENAMES"
+		strings.HasPrefix(name, "VK_") || strings.HasPrefix(name, "CX_")
 }
 
 // Environ returns base without Wine related variables, followed by the

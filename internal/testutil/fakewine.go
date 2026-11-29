@@ -55,7 +55,7 @@ if [ -n "$FAKEWINE_LOG" ]; then
 	done
 	line="$line],\"env\":{"
 	sep=
-	for v in WINEPREFIX WINEARCH WINEDLLOVERRIDES VK_DRIVER_FILES; do
+	for v in WINEPREFIX WINEARCH WINEDLLOVERRIDES VK_DRIVER_FILES CX_LIBVULKAN CX_ACTIVE_GRAPHICS_BACKEND; do
 		if eval "[ -n \"\${$v+x}\" ]"; then
 			eval "val=\$$v"
 			line="$line$sep\"$v\":\"$(esc "$val")\""

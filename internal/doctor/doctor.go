@@ -26,6 +26,7 @@ import (
 	"strings"
 
 	"github.com/mkloubert/windoof-on-mac-poc/internal/component"
+	"github.com/mkloubert/windoof-on-mac-poc/internal/config"
 	"github.com/mkloubert/windoof-on-mac-poc/internal/index"
 	"github.com/mkloubert/windoof-on-mac-poc/internal/paths"
 	"github.com/mkloubert/windoof-on-mac-poc/internal/runtime"
@@ -39,6 +40,7 @@ const (
 	NameRosetta      = ui.DoctorNameRosetta
 	NameRuntimes     = ui.DoctorNameRuntimes
 	NameD3DMetal     = ui.DoctorNameD3DMetal
+	NameKosmicKrisp  = ui.DoctorNameKosmicKrisp
 	NameInnoextract  = ui.DoctorNameInnoextract
 	NameQuarantine   = ui.DoctorNameQuarantine
 	NameDisk         = ui.DoctorNameDisk
@@ -48,6 +50,7 @@ const (
 	minMacOS     = "26.0"
 	minFreeBytes = 10 << 30
 	d3dmetalName = "d3dmetal"
+	kosmicName   = "kosmickrisp"
 )
 
 // System is what doctor asks the operating system. Tests replace it.
@@ -87,6 +90,7 @@ func Run(sys System, l paths.Layout, ix *index.Index, rts runtime.Store, comps c
 		checkRosetta(sys, ix, rts),
 		checkRuntimes(rtIDs),
 		checkD3DMetal(comps),
+		checkKosmicKrisp(ix, rts, comps),
 		checkInnoextract(sys),
 		checkQuarantine(sys, l, rtIDs),
 		checkDisk(sys, l),
@@ -138,30 +142,35 @@ func checkAppleSilicon(sys System) Check {
 	return Check{Name: NameAppleSilicon, Level: Fail, Detail: ui.DoctorAppleSiliconFail}
 }
 
-// defaultRuntimeNeedsRosetta looks at the runtime a new prefix would use.
+// defaultRuntimeCaps looks at the runtime a new prefix would use.
 // known is false when that runtime cannot be found (for example when the
 // index is not available yet).
-func defaultRuntimeNeedsRosetta(ix *index.Index, rts runtime.Store) (needs, known bool) {
+func defaultRuntimeCaps(ix *index.Index, rts runtime.Store) (caps index.Capabilities, known bool) {
 	id := rts.Global.DefaultRuntime
 	if id != "" {
 		if ix != nil {
 			if m, ok := ix.Runtime(id); ok {
-				return m.Caps.RequiresRosetta, true
+				return m.Caps, true
 			}
 		}
 		if r, err := rts.Load(id); err == nil {
-			return r.Caps.RequiresRosetta, true
+			return r.Caps, true
 		}
-		return false, false
+		return index.Capabilities{}, false
 	}
 	if ix == nil {
-		return false, false
+		return index.Capabilities{}, false
 	}
 	m, ok := ix.DefaultRuntime()
 	if !ok {
-		return false, false
+		return index.Capabilities{}, false
 	}
-	return m.Caps.RequiresRosetta, true
+	return m.Caps, true
+}
+
+func defaultRuntimeNeedsRosetta(ix *index.Index, rts runtime.Store) (needs, known bool) {
+	caps, known := defaultRuntimeCaps(ix, rts)
+	return caps.RequiresRosetta, known
 }
 
 func checkRosetta(sys System, ix *index.Index, rts runtime.Store) Check {
@@ -192,6 +201,20 @@ func checkD3DMetal(comps component.Store) Check {
 		return Check{Name: NameD3DMetal, Detail: ui.DoctorD3DMetalOK}
 	}
 	return Check{Name: NameD3DMetal, Level: Warn, Detail: ui.DoctorD3DMetalWarn, Fix: ui.DoctorD3DMetalFix}
+}
+
+// checkKosmicKrisp asks whether DXVK and Vulkan games can get KosmicKrisp at
+// all. Available is true when the component is installed or the index lists
+// a default build to download. If not, backend.Choose falls back to wined3d.
+func checkKosmicKrisp(ix *index.Index, rts runtime.Store, comps component.Store) Check {
+	caps, known := defaultRuntimeCaps(ix, rts)
+	switch {
+	case !known || !caps.Supports(config.DXVK):
+		return Check{Name: NameKosmicKrisp, Detail: ui.DoctorKosmicKrispNone}
+	case comps.Available(kosmicName, ""):
+		return Check{Name: NameKosmicKrisp, Detail: ui.DoctorKosmicKrispOK}
+	}
+	return Check{Name: NameKosmicKrisp, Level: Warn, Detail: ui.DoctorKosmicKrispWarn}
 }
 
 func checkInnoextract(sys System) Check {

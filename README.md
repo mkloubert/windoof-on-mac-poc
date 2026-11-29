@@ -63,6 +63,22 @@ windoof run x                     # start the installed app
 - D3DMetal is never downloaded or shipped by WinDoof. You get the Game Porting Toolkit from Apple and import it with `windoof setup-gptk`.
 - Prefixes are frozen. The runtime and component versions of a prefix change only when you run `windoof upgrade`.
 
+## DXVK on KosmicKrisp
+
+Direct3D 8 and 9 games can use DXVK on KosmicKrisp (Vulkan on Metal). This needs macOS 26 or newer on Apple Silicon. All other games keep MoltenVK. It becomes active once the KosmicKrisp release exists in the index.
+
+To move an old prefix to the new runtime:
+
+```sh
+windoof upgrade <name> --runtime windoof-wine-cx26.3.0-5-vk --components
+```
+
+To force the old backend for one game, put this in its `windoof.toml`:
+
+```toml
+gfx = "wined3d"
+```
+
 ## Configuration
 
 Put a `windoof.toml` next to the `.exe` (for an installed app: in `prefixes/<name>/`) to change the settings of one program. All keys are optional.

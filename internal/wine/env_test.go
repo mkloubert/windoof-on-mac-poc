@@ -128,3 +128,31 @@ func TestZPath(t *testing.T) {
 		t.Errorf("got %q", got)
 	}
 }
+
+func TestEnvironStripsVulkanSelection(t *testing.T) {
+	base := []string{"CX_LIBVULKAN=/x", "CX_ACTIVE_GRAPHICS_BACKEND=vulkan", "VK_LOADER_DRIVERS_SELECT=*",
+		"VK_LOADER_DEBUG=all", "VK_ADD_DRIVER_FILES=/y", "VK_INSTANCE_LAYERS=z", "HOME=/h",
+		"VK_DRIVER_FILES=/d.json", "VK_ICD_FILENAMES=/i.json", "VK_ADD_IMPLICIT_LAYER_PATH=/l", "CX_FOO=bar",
+		"MVK_CONFIG_LOG_LEVEL=2", "DXVK_HUD=fps"}
+	env := Env{Runtime: testRT(), Prefix: "/p"}.Environ(base)
+	for _, p := range []string{"CX_", "VK_"} {
+		if hasPrefix(env, p) {
+			t.Errorf("%s variable left in %v", p, env)
+		}
+	}
+	for _, kv := range []string{"HOME=/h", "MVK_CONFIG_LOG_LEVEL=2", "DXVK_HUD=fps"} {
+		if !has(env, kv) {
+			t.Errorf("%s lost: %v", kv, env)
+		}
+	}
+	env = Env{Runtime: testRT(), Prefix: "/p", Extra: map[string]string{"CX_LIBVULKAN": "/a b/lib"}}.Environ(base)
+	n := 0
+	for _, e := range env {
+		if strings.HasPrefix(e, "CX_LIBVULKAN=") {
+			n++
+		}
+	}
+	if n != 1 || !has(env, "CX_LIBVULKAN=/a b/lib") {
+		t.Errorf("got %v", env)
+	}
+}

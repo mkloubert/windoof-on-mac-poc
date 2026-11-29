@@ -128,7 +128,11 @@ func newFixture(t *testing.T) *fixture {
 	url, sha = serve("kk.tar.gz", map[string]string{"kk/icd.json": "{}"})
 	idx.Components = append(idx.Components, index.ComponentManifest{
 		Name: "kosmickrisp", Version: "1.0", URL: url, SHA256: sha, Root: "kk", Source: "url", Default: true,
-		Env: map[string]string{"VK_DRIVER_FILES": "{dir}/icd.json"},
+		Env: map[string]string{
+			"CX_LIBVULKAN":               "{dir}/lib/libvulkan.1.dylib",
+			"CX_ACTIVE_GRAPHICS_BACKEND": "wined3d",
+			"VK_DRIVER_FILES":            "{dir}/share/vulkan/icd.d/kosmickrisp_icd.json",
+		},
 	})
 	url, sha = serve("dxmt.tar.gz", map[string]string{"dxmt/x64/d3d11.dll": "dxmt-d3d11", "dxmt/lib/winemetal.so": "so"})
 	idx.Components = append(idx.Components, index.ComponentManifest{
@@ -138,7 +142,7 @@ func newFixture(t *testing.T) *fixture {
 		Overrides:    []string{"d3d11", "dxgi"},
 	})
 
-	layout := paths.Layout{Root: t.TempDir()}
+	layout := paths.Layout{Root: filepath.Join(t.TempDir(), "Application Support")}
 	f.spec = newRuntime(t)
 	f.log = filepath.Join(t.TempDir(), "wine.log")
 	t.Setenv("FAKEWINE_LOG", f.log)
@@ -283,7 +287,7 @@ func TestRunAppliesFixAndOverride(t *testing.T) {
 		t.Errorf("cli: WINEDLLOVERRIDES=%q", o)
 	}
 	kk := f.d.Layout.Component("kosmickrisp", "1.0")
-	if v := c.Env["VK_DRIVER_FILES"]; v != filepath.Join(kk, "icd.json") {
+	if v := c.Env["VK_DRIVER_FILES"]; v != filepath.Join(kk, "share/vulkan/icd.d/kosmickrisp_icd.json") {
 		t.Errorf("VK_DRIVER_FILES=%q", v)
 	}
 	st, _ := f.d.Prefixes.Load(f.prefixName())
@@ -622,4 +626,42 @@ func TestRunMarksPrefixRunning(t *testing.T) {
 		t.Fatalf("after the end: %v", err)
 	}
 	unlock()
+}
+
+func TestRunKosmicKrispEnvPerBackend(t *testing.T) {
+	keys := []string{"CX_LIBVULKAN", "CX_ACTIVE_GRAPHICS_BACKEND", "VK_DRIVER_FILES"}
+	for _, tc := range []struct {
+		gfx  config.Backend
+		want bool
+	}{
+		{config.DXVK, true}, {config.Vulkan, true}, {config.DXMT, false}, {config.WineD3D, false},
+	} {
+		t.Run(string(tc.gfx), func(t *testing.T) {
+			f := newFixture(t)
+			f.mustRun(launch.Request{Target: f.game, Gfx: tc.gfx})
+			env := f.last().Env
+			kk := f.d.Layout.Component("kosmickrisp", "1.0")
+			if !strings.Contains(kk, " ") {
+				t.Fatalf("component dir has no space: %q", kk)
+			}
+			if tc.want {
+				want := map[string]string{
+					"CX_LIBVULKAN":               kk + "/lib/libvulkan.1.dylib",
+					"CX_ACTIVE_GRAPHICS_BACKEND": "wined3d",
+					"VK_DRIVER_FILES":            kk + "/share/vulkan/icd.d/kosmickrisp_icd.json",
+				}
+				for k, v := range want {
+					if env[k] != v {
+						t.Errorf("%s=%q, want %q", k, env[k], v)
+					}
+				}
+				return
+			}
+			for _, k := range keys {
+				if v, ok := env[k]; ok {
+					t.Errorf("%s=%q must not be set", k, v)
+				}
+			}
+		})
+	}
 }

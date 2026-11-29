@@ -25,6 +25,7 @@ import (
 	"testing"
 
 	"github.com/mkloubert/windoof-on-mac-poc/internal/component"
+	"github.com/mkloubert/windoof-on-mac-poc/internal/config"
 	"github.com/mkloubert/windoof-on-mac-poc/internal/doctor"
 	"github.com/mkloubert/windoof-on-mac-poc/internal/index"
 	"github.com/mkloubert/windoof-on-mac-poc/internal/paths"
@@ -255,7 +256,7 @@ func TestDoctorOrder(t *testing.T) {
 	for _, c := range doctor.Run(goodSystem(), e.layout, e.ix, e.rts, e.comps) {
 		names = append(names, c.Name)
 	}
-	want := []string{doctor.NameMacOS, doctor.NameAppleSilicon, doctor.NameRosetta, doctor.NameRuntimes, doctor.NameD3DMetal, doctor.NameInnoextract, doctor.NameQuarantine, doctor.NameDisk}
+	want := []string{doctor.NameMacOS, doctor.NameAppleSilicon, doctor.NameRosetta, doctor.NameRuntimes, doctor.NameD3DMetal, doctor.NameKosmicKrisp, doctor.NameInnoextract, doctor.NameQuarantine, doctor.NameDisk}
 	if strings.Join(names, ",") != strings.Join(want, ",") {
 		t.Errorf("order %v", names)
 	}
@@ -275,6 +276,44 @@ func TestInnoextractMissing(t *testing.T) {
 	e := newEnv(t, false)
 	got := find(t, doctor.Run(goodSystem(), e.layout, e.ix, e.rts, e.comps), doctor.NameInnoextract)
 	if got.Level != doctor.Warn || !strings.Contains(got.Fix, "brew install innoextract") {
+		t.Errorf("got %+v", got)
+	}
+}
+
+func (e env) withDXVK() env {
+	e.ix.Runtimes[0].Caps.Backends = []config.Backend{config.DXVK}
+	return e
+}
+
+func TestKosmicKrispNotUsed(t *testing.T) {
+	e := newEnv(t, false)
+	got := find(t, doctor.Run(goodSystem(), e.layout, e.ix, e.rts, e.comps), doctor.NameKosmicKrisp)
+	if got.Level != doctor.OK || got.Detail != ui.DoctorKosmicKrispNone {
+		t.Errorf("got %+v", got)
+	}
+}
+
+func TestKosmicKrispMissing(t *testing.T) {
+	e := newEnv(t, false).withDXVK()
+	got := find(t, doctor.Run(goodSystem(), e.layout, e.ix, e.rts, e.comps), doctor.NameKosmicKrisp)
+	if got.Level != doctor.Warn || got.Detail != ui.DoctorKosmicKrispWarn {
+		t.Errorf("got %+v", got)
+	}
+}
+
+func TestKosmicKrispAvailable(t *testing.T) {
+	e := newEnv(t, false).withDXVK()
+	e.ix.Components = append(e.ix.Components, index.ComponentManifest{Name: "kosmickrisp", Version: "1.0", Default: true})
+	got := find(t, doctor.Run(goodSystem(), e.layout, e.ix, e.rts, e.comps), doctor.NameKosmicKrisp)
+	if got.Level != doctor.OK || got.Detail != ui.DoctorKosmicKrispOK {
+		t.Errorf("got %+v", got)
+	}
+}
+
+func TestKosmicKrispNoIndex(t *testing.T) {
+	e := newEnv(t, false)
+	got := find(t, doctor.Run(goodSystem(), e.layout, nil, e.rts, e.comps), doctor.NameKosmicKrisp)
+	if got.Level != doctor.OK || got.Detail != ui.DoctorKosmicKrispNone {
 		t.Errorf("got %+v", got)
 	}
 }

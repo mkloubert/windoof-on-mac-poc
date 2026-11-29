@@ -1,6 +1,7 @@
 # DXVK over KosmicKrisp: design
 
-Status: approach A chosen in chat on 2026-11-29. Extends spec section 6.5
+Status: approach A chosen in chat on 2026-11-29. Updated the same day after
+the builder check and a source check (see "Decisions after review"). Extends spec section 6.5
 (graphics backends) of `2026-11-28-windoof-design.md`.
 
 ## Intent
@@ -75,35 +76,60 @@ The runtime keeps MoltenVK for every run that does not use this component.
   `arch -x86_64` like `build.sh`, and builds:
   - Khronos **Vulkan-Loader** `vulkan-sdk-1.4.363.0` with CMake, x86_64. The
     result is `lib/libvulkan.1.dylib`, with `@rpath` install names.
-  - **Mesa 26.3.1** (the newest stable at the time of writing) with
-    `-Dplatforms=macos -Dvulkan-drivers=kosmickrisp -Dgallium-drivers=` and
-    no other drivers. The result is `lib/libvulkan_kosmickrisp.dylib` and an
-    ICD JSON with a relative `library_path`.
+  - **Mesa main, pinned commit `681b4df9a55dd94315f87011ea9a6ec27d3a96bb`**
+    (2026-11-29, 27.0.0-devel), fetched with git at that exact commit. It is
+    not 26.3.1, because only main has real geometry shaders in KosmicKrisp
+    (`.geometryShader = true` in `kk_physical_device.c`), and DXVK needs them
+    (see below). Built with `-Dplatforms=macos -Dvulkan-drivers=kosmickrisp
+    -Dgallium-drivers= -Dopengl=false` and no other drivers. The result is
+    `lib/libvulkan_kosmickrisp.dylib` and an ICD JSON with a relative
+    `library_path`. Move to a stable Mesa release once it has geometry
+    shaders.
+  - Mesa's KosmicKrisp build needs LLVM 20+, libclc, spirv-llvm-translator
+    and SPIRV-Tools. LLVM, libclc and spirv-llvm-translator are only needed
+    for the build-time CL compilers (`mesa_clc`, `vtn_bindgen2`, `kk_clc`).
+    So the build has two stages. First, a native (arm64) build of only those
+    tools, from the same Mesa commit with Homebrew LLVM. These are build
+    tools, like bison, so arm64 Homebrew is fine. Second, the x86_64 driver
+    build, with `-Dmesa-clc=system` and `-Dprecomp-compiler=system` pointing
+    at the stage 1 tools. SPIRV-Tools (and SPIRV-Headers) are linked into the
+    driver, so they are built from pinned sources as static x86_64
+    libraries.
   - Build deps as needed (for example SPIRV-Tools, SPIRV-Headers, or a
     Python venv with mako and pyyaml), all pinned and built as x86_64 where
     they are linked. No Homebrew libraries end up in the result (same rule
     as `relocate-libs.sh`).
 - Mesa patches live in `patches/mesa/*.patch` and are applied in name order.
   The build stops if one does not apply. They start with:
-  - `fillModeNonSolid`: without it, DXVK 3.x creates no adapter. Take it from
-    an existing project, check its license (Mesa is MIT), and note its source.
-  - Memory budget under Rosetta: x86_64 processes see 4 KiB pages, so the
-    budget would be a quarter of the real value.
-  - Keep a patch out when Mesa 26.3.1 already has the fix. The builder
-    checks this first.
-- New workflow `.github/workflows/kosmickrisp.yml` (manual, self-hosted or
-  `macos-15-intel`). It runs the script and then `scripts/verify-kosmickrisp.sh`,
+  - `0001-kk-expose-fillModeNonSolid-through-Metal-s-triangle-fill-mode.patch`
+    by Nilton Perim Neto (Signed-off-by), from dappermint/winecx-gptk PR 17.
+    It really implements line mode with Metal's `setTriangleFillMode`. Point
+    mode is drawn as lines, which is a partial implementation, noted in the
+    patch. Without it, DXVK creates no adapter. Checked: it applies cleanly to
+    the pinned commit (`patch --dry-run`).
+  - The Rosetta memory-budget patch from the same PR is **not needed**: the
+    pinned commit already uses `host_page_size()` in `src/util/os_misc.c`.
+- New workflow `.github/workflows/kosmickrisp.yml` (manual, `runs-on:
+  self-hosted`; it needs Apple Silicon with macOS 26+ for the checks). It runs the script and then `scripts/verify-kosmickrisp.sh`,
   then publishes `windoof-kosmickrisp-<version>-x86_64.tar.xz` plus `.sha256`
-  as a release (tag e.g. `kk26.3.1-1`).
+  as a release (tag `kk27.0.0-devel-681b4df-1`: Mesa version, short commit,
+  own rebuild count).
 - `verify-kosmickrisp.sh`:
   1. Self-contained: no Homebrew or absolute paths (the same check as
      `verify.sh`).
-  2. `vulkaninfo --summary` (from the loader build, x86_64) with
-     `VK_DRIVER_FILES` set to the ICD finds the KosmicKrisp device. On a
-     runner without a GPU session this may be skipped with a clear note.
-  3. The features DXVK needs are reported, at least `fillModeNonSolid`. The
-     check is a small C program that compiles at verify time, like the
-     GStreamer check.
+  2. and 3. A small C program, compiled at verify time like the GStreamer
+     check and run as x86_64 through the bundled loader with `VK_DRIVER_FILES`
+     set to the ICD. It must find the KosmicKrisp device and report the
+     features DXVK requires: `fillModeNonSolid`, `geometryShader` and
+     `depthClipEnable` (VK_EXT_depth_clip_enable), and the extensions Wine
+     and DXVK need to present: `VK_KHR_surface`, `VK_EXT_metal_surface` (or
+     `VK_MVK_macos_surface`) and the device extension `VK_KHR_swapchain`.
+     It creates the instance like Wine does, without portability
+     enumeration (CrossOver's win32u never asks for portability drivers).
+     These are required. If
+     there is no Metal device (for example, a runner service without a GUI
+     session), the check fails with a clear message. Then it is run by hand on
+     the Mac, and the component is not added to the index before that.
 
 ### 2. windoof index (data only)
 
@@ -112,19 +138,28 @@ The runtime keeps MoltenVK for every run that does not use this component.
   ```toml
   [[component]]
   name = "kosmickrisp"
-  version = "kk26.3.1-1"
+  version = "kk27.0.0-devel-681b4df-1"
   source = "url"
-  url = ".../windoof-kosmickrisp-kk26.3.1-1-x86_64.tar.xz"
+  url = ".../windoof-kosmickrisp-kk27.0.0-devel-681b4df-1-x86_64.tar.xz"
   sha256 = "..."
   root = "kosmickrisp"
   default = true
   env = { CX_LIBVULKAN = "{dir}/lib/libvulkan.1.dylib", CX_ACTIVE_GRAPHICS_BACKEND = "wined3d", VK_DRIVER_FILES = "{dir}/share/vulkan/icd.d/kosmickrisp_icd.json" }
   ```
 
-- In the runtime manifest, the windoof-wine runtime's `backends` gains `"dxvk"`
-  and `"vulkan"`. This is a new index version.
-- DXVK stays the existing `dxvk` component (3.2). If 3.2 fails where 3.1.1
-  works (the version others tested), pin 3.1.1.
+- Existing runtime manifests are **not changed** (hard rule 7). Changing them
+  would switch d3d9 games in existing prefixes from wined3d to DXVK after an
+  index update. Instead, add a **new runtime entry**
+  `windoof-wine-cx26.3.0-5-vk` with the same url and sha256 as
+  `windoof-wine-cx26.3.0-5`. Downloads are cached by sha256, so nothing is
+  downloaded again. Its `backends` are `["wined3d", "dxmt", "dxvk",
+  "vulkan"]`, and it becomes `default = true`. New prefixes get it, and
+  existing ones move with `windoof upgrade <name> --runtime ...`.
+- DXVK stays the existing `dxvk` component (3.2), unchanged. Checked: DXVK
+  3.1.1 and 3.2 both require `fillModeNonSolid`, `geometryShader` and
+  `depthClipEnable` (`src/dxvk/dxvk_device_info.cpp`). So an older DXVK does
+  not help, and with the pinned Mesa plus the patch, all three are there. No
+  DXVK patches.
 
 ### 3. windoof code (small, only if needed)
 
@@ -146,6 +181,19 @@ The runtime keeps MoltenVK for every run that does not use this component.
 - A DXMT game still uses MoltenVK, and nothing changes for it.
 - `--gfx wined3d` on the same d3d9 game, to compare.
 
+## Decisions after review
+
+- The DXVK version does not solve missing features. Real driver features are
+  used instead: Mesa main for geometry shaders, plus one real
+  `fillModeNonSolid` patch. No feature faking, and no DXVK fork. (Chosen by
+  the user on 2026-11-29.)
+- Rule 7: a new runtime entry, as described above. Existing entries stay
+  unchanged.
+- Build and checks run on the user's self-hosted runner (Apple Silicon,
+  macOS 27). The device and feature checks are a hard gate.
+- The fallback chain dxmt → dxvk → wined3d stays. It only applies when DXMT
+  is not usable, so it is not a default path for D3D10/11.
+
 ## Risks
 
 - KosmicKrisp under Rosetta (x86_64) is not the main target of upstream. Others
@@ -158,8 +206,8 @@ The runtime keeps MoltenVK for every run that does not use this component.
 
 ## Left to the builder
 
-- The exact Mesa meson options and build deps, and whether each patch is
-  still needed on 26.3.1.
+- The exact Mesa meson options and build deps. (Done: on the pinned Mesa main
+  commit `681b4df9…` only patch `0001` (fillModeNonSolid) is needed.)
 - The names in the result archive, as long as the component `env` paths
   match.
 - The C feature check in verify.
