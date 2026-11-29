@@ -12,7 +12,7 @@
 #
 # Raise `version` by one each time you publish a new index.
 
-version = 5
+version = 6
 
 # ---------------------------------------------------------------------------
 # Runtimes (Wine builds)
@@ -112,6 +112,25 @@ min_macos = "26.0"
 id = "windoof-wine-cx26.3.0-4"
 url = "https://github.com/mkloubert/windoof-wine/releases/download/cx26.3.0-4/windoof-wine-cx26.3.0-4-x86_64.tar.xz"
 sha256 = "ed07c35f701d0d8fbf42ffa917399d5113f2e08f47bdfb0a318d3151900cb80a"
+root = "wine"
+wine_bin = "bin/wine"
+wineserver_bin = "bin/wineserver"
+arch = "x86_64"
+default = false
+
+[runtime.capabilities]
+wine_base = "cx26.3.0"
+wow64_new = true
+backends = ["wined3d", "dxmt"]
+requires_rosetta = true
+min_macos = "26.0"
+
+# cx26.3.0-4 plus SDL2 2.32.10 (winebus.sys): game controllers work.
+# Release: https://github.com/mkloubert/windoof-wine/releases/tag/cx26.3.0-5
+[[runtime]]
+id = "windoof-wine-cx26.3.0-5"
+url = "https://github.com/mkloubert/windoof-wine/releases/download/cx26.3.0-5/windoof-wine-cx26.3.0-5-x86_64.tar.xz"
+sha256 = "ff04e83d295b59ec08cc2a00ce37f56ff93b4588b7f080bc1818f7978fcd8968"
 root = "wine"
 wine_bin = "bin/wine"
 wineserver_bin = "bin/wineserver"
