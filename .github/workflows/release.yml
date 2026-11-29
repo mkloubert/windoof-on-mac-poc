@@ -1,0 +1,144 @@
+# WinDoof
+# Copyright (C) 2026  Marcel Joachim Kloubert
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU Affero General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU Affero General Public License for more details.
+#
+# You should have received a copy of the GNU Affero General Public License
+# along with this program.  If not, see <http://www.gnu.org/licenses/>.
+
+# Builds the windoof CLI for Apple Silicon (darwin/arm64), runs all checks and
+# publishes the binaries as a GitHub release.
+#
+# Start it by hand: Actions -> "Release windoof" -> "Run workflow".
+#
+# Needs the repository variable INDEX_PUBKEY (Settings -> Secrets and
+# variables -> Actions -> Variables): the base64 public key that verifies the
+# signed index. It is public, so a variable (not a secret) is fine.
+
+name: Release windoof
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release tag, e.g. v0.1.0"
+        required: true
+      publish:
+        description: "Create a GitHub release when the build and checks pass"
+        type: boolean
+        default: true
+      prerelease:
+        description: "Mark the release as a pre-release"
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    # Cross-compiling: windoof needs no cgo, so Linux can build the macOS binary.
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      VERSION: ${{ inputs.version }}
+      INDEX_PUBKEY: ${{ vars.INDEX_PUBKEY }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check inputs
+        run: |
+          [[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.]+)?$ ]] ||
+            { echo "error: version must look like v0.1.0 or v0.1.0-beta.1, got: $VERSION"; exit 1; }
+          [ -n "$INDEX_PUBKEY" ] ||
+            { echo "error: the repository variable INDEX_PUBKEY is not set (see the top of this file)"; exit 1; }
+          n=$(printf '%s' "$INDEX_PUBKEY" | base64 -d 2>/dev/null | wc -c)
+          [ "$n" -eq 32 ] ||
+            { echo "error: INDEX_PUBKEY must be base64 of a 32-byte ed25519 public key (got $n bytes)"; exit 1; }
+          if gh release view "$VERSION" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "error: release $VERSION already exists"; exit 1
+          fi
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Check formatting
+        run: |
+          out=$(gofmt -l .)
+          if [ -n "$out" ]; then
+            echo "error: these files are not gofmt-formatted:"; echo "$out"; exit 1
+          fi
+
+      - name: Vet and test
+        run: |
+          go vet ./...
+          go test -count=1 ./...
+
+      - name: Build
+        run: |
+          make build VERSION="$VERSION" INDEX_PUBKEY="$INDEX_PUBKEY"
+          GOOS=darwin GOARCH=arm64 go build -o dist/windoof-sign ./cmd/windoof-sign
+          file dist/windoof dist/windoof-sign
+          file dist/windoof | grep -q "Mach-O 64-bit arm64" ||
+            { echo "error: dist/windoof is not a macOS arm64 binary"; exit 1; }
+
+      - name: Package
+        run: |
+          NAME="windoof-$VERSION-darwin-arm64"
+          mkdir -p "pkg/$NAME" out
+          cp dist/windoof dist/windoof-sign LICENSE README.md "pkg/$NAME/"
+          chmod 755 "pkg/$NAME/windoof" "pkg/$NAME/windoof-sign"
+          tar -C pkg -czf "out/$NAME.tar.gz" "$NAME"
+          (cd out && sha256sum "$NAME.tar.gz" > "$NAME.tar.gz.sha256")
+          cat out/*.sha256
+          {
+            echo "windoof $VERSION for Apple Silicon Macs (darwin/arm64)."
+            echo
+            echo "Install:"
+            echo
+            echo '```sh'
+            echo "tar -xzf $NAME.tar.gz"
+            echo "xattr -d com.apple.quarantine $NAME/windoof $NAME/windoof-sign 2>/dev/null || true"
+            echo "sudo install -m 755 $NAME/windoof /usr/local/bin/windoof"
+            echo "windoof doctor"
+            echo '```'
+            echo
+            echo "The binary is not notarized by Apple. The xattr line removes the"
+            echo "download mark, so macOS does not block it."
+            echo
+            echo '```'
+            echo "commit: $GITHUB_SHA"
+            echo "archive sha256: $(cut -d' ' -f1 "out/$NAME.tar.gz.sha256")"
+            echo "index public key: $INDEX_PUBKEY"
+            echo '```'
+            echo
+            echo "windoof is licensed under the GNU AGPL v3.0 or later."
+          } > out/notes.md
+
+      - name: Upload archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: windoof-${{ inputs.version }}
+          path: out/
+
+      - name: Publish release
+        if: ${{ inputs.publish }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PRERELEASE: ${{ inputs.prerelease }}
+        run: |
+          flags=""
+          [ "$PRERELEASE" = "true" ] && flags="--prerelease"
+          gh release create "$VERSION" out/*.tar.gz out/*.sha256 \
+            --target "$GITHUB_SHA" --title "windoof $VERSION" --notes-file out/notes.md $flags
