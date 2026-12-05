@@ -260,6 +260,45 @@ func TestUpgradeRuntimeRunsWinebootU(t *testing.T) {
 	if len(calls) < 2 || !slices.Equal(calls[0].Argv, []string{"-k"}) || !slices.Equal(calls[1].Argv, []string{"wineboot", "-u"}) {
 		t.Errorf("calls %v", calls)
 	}
+	// wineserver -w ended by itself: nothing is stopped after wineboot.
+	kills := 0
+	for _, c := range calls {
+		if slices.Equal(c.Argv, []string{"-k"}) {
+			kills++
+		}
+	}
+	if kills != 1 {
+		t.Errorf("wineserver -k ran %d times, want 1 (before the backup)", kills)
+	}
+}
+
+// wineboot -u also starts the autostart programs of the prefix (Steam adds
+// itself to the Run key). They never end, so the upgrade must not wait for
+// them forever: it waits a short time and then stops them.
+func TestUpgradeRuntimeStopsAutostartPrograms(t *testing.T) {
+	f := newFixture(t, "")
+	other := newRuntime(t)
+	upgrade.SetServerWait(t, 100*time.Millisecond)
+	t.Setenv("FAKEWINE_ON_SERVER", `[ "$1" = -w ] && sleep 3`)
+	before := len(f.calls())
+	start := time.Now()
+	if _, err := upgrade.Run(context.Background(), f.d, f.name, upgrade.Options{Runtime: other}); err != nil {
+		t.Fatal(err)
+	}
+	if time.Since(start) > 2*time.Second {
+		t.Error("upgrade did not stop waiting")
+	}
+	if st := f.state(); st.RuntimeID != other {
+		t.Errorf("state runtime %q", st.RuntimeID)
+	}
+	var argv [][]string
+	for _, c := range f.calls()[before:] {
+		argv = append(argv, c.Argv)
+	}
+	want := [][]string{{"-k"}, {"wineboot", "-u"}, {"-w"}, {"-k"}}
+	if len(argv) < len(want) || !slices.EqualFunc(argv[:len(want)], want, slices.Equal[[]string]) {
+		t.Errorf("calls %v, want first %v", argv, want)
+	}
 }
 
 const fixToml = `id = "x"

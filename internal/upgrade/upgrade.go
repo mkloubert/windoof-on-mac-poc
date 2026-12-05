@@ -23,6 +23,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"maps"
 	"os"
@@ -30,6 +31,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/mkloubert/windoof-on-mac-poc/internal/component"
 	"github.com/mkloubert/windoof-on-mac-poc/internal/fixes"
@@ -42,6 +44,10 @@ import (
 )
 
 const gptkName = "d3dmetal"
+
+// serverWait is how long the upgrade waits for the Wine programs that
+// wineboot started (autostart programs such as Steam) before it stops them.
+var serverWait = 20 * time.Second
 
 // Options says what to upgrade. If nothing is set, everything is.
 type Options struct {
@@ -355,12 +361,32 @@ func stopServer(ctx context.Context, w wine.Env) error {
 	return err
 }
 
-// wineboot updates the prefix to the Wine version of w and waits until it is done.
+// wineboot updates the prefix to the Wine version of w and waits until it is
+// done. wineboot -u also starts the autostart programs of the prefix (the Run
+// keys; Steam adds itself there), and they do not end by themselves. No other
+// program can run now (the upgrade holds the prefix lock and the idle lock),
+// so after serverWait the programs that are left are stopped.
 func wineboot(ctx context.Context, w wine.Env) error {
 	if err := w.Command(ctx, "wineboot", "-u").Run(); err != nil {
 		return ui.ErrPrefixStep("wineboot -u", err)
 	}
-	if err := w.Server(ctx, "-w").Run(); err != nil {
+	wctx, cancel := context.WithTimeout(ctx, serverWait)
+	defer cancel()
+	srv := w.Server(wctx, "-w")
+	// With a log that is not a file, Wait would also wait for the output
+	// of children of the killed command.
+	srv.WaitDelay = time.Second
+	err := srv.Run()
+	if ctx.Err() == nil && errors.Is(wctx.Err(), context.DeadlineExceeded) {
+		if w.Log != nil {
+			fmt.Fprintln(w.Log, ui.MsgUpgradeServerWaitTimeout(serverWait))
+		}
+		if err := stopServer(ctx, w); err != nil {
+			return ui.ErrPrefixStep("wineserver -k", err)
+		}
+		return nil
+	}
+	if err != nil {
 		return ui.ErrPrefixStep("wineserver -w", err)
 	}
 	return nil

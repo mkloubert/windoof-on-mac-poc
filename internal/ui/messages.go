@@ -554,6 +554,12 @@ const (
 // ErrUpgradeSteamFixes means `upgrade --fixes` was used on the Steam prefix.
 var ErrUpgradeSteamFixes = errors.New("`windoof upgrade --fixes` does not work for the Steam prefix; run `windoof steam sync` instead")
 
+// MsgUpgradeServerWaitTimeout is logged when programs that wineboot started
+// (autostart programs such as Steam) still run after the upgrade waited.
+func MsgUpgradeServerWaitTimeout(wait time.Duration) string {
+	return fmt.Sprintf("upgrade: wineboot is done, but programs still run in the prefix after %s (autostart programs such as Steam). Stopping them.", wait)
+}
+
 func MsgUpgradeProfile(name string) string { return "profile " + name + ": taken again from the index" }
 func MsgUpgradeProfileNoIndex(name string) string {
 	return "profile " + name + ": the index is not available; the pinned profile stays"
