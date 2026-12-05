@@ -71,8 +71,10 @@ Direct3D 8 and 9 games can use DXVK on KosmicKrisp (Vulkan on Metal). This needs
 To move an old prefix to the new runtime:
 
 ```sh
-windoof upgrade <name> --runtime windoof-wine-cx26.3.0-5-vk --components
+windoof upgrade <name> --runtime windoof-wine-cx26.3.0-6 --components
 ```
+
+`windoof-wine-cx26.3.0-6` also fixes stuttering sound in 32-bit games with many sounds (for example Yuri's Revenge). Its 32-bit DirectSound mixer uses SSE2 instead of x87, which Rosetta 2 runs slowly. For the Steam prefix: `windoof upgrade steam --runtime windoof-wine-cx26.3.0-6`.
 
 To force the old backend for one game, put this in its `windoof.toml`:
 

@@ -12,7 +12,7 @@
 #
 # Raise `version` by one each time you publish a new index.
 
-version = 11
+version = 12
 
 # ---------------------------------------------------------------------------
 # Runtimes (Wine builds)
@@ -150,6 +150,27 @@ min_macos = "26.0"
 id = "windoof-wine-cx26.3.0-5-vk"
 url = "https://github.com/mkloubert/windoof-wine/releases/download/cx26.3.0-5/windoof-wine-cx26.3.0-5-x86_64.tar.xz"
 sha256 = "ff04e83d295b59ec08cc2a00ce37f56ff93b4588b7f080bc1818f7978fcd8968"
+root = "wine"
+wine_bin = "bin/wine"
+wineserver_bin = "bin/wineserver"
+arch = "x86_64"
+default = false
+
+[runtime.capabilities]
+wine_base = "cx26.3.0"
+wow64_new = true
+backends = ["wined3d", "dxmt", "dxvk", "vulkan"]
+requires_rosetta = true
+min_macos = "26.0"
+
+# cx26.3.0-5 plus patch 0002: the 32-bit DirectSound mixer uses SSE2 instead
+# of x87 (Rosetta 2 emulates x87 slowly). Fixes stuttering sound and game in
+# 32-bit games with many sounds (Yuri's Revenge: mixer thread at 100% CPU).
+# Release: https://github.com/mkloubert/windoof-wine/releases/tag/cx26.3.0-6
+[[runtime]]
+id = "windoof-wine-cx26.3.0-6"
+url = "https://github.com/mkloubert/windoof-wine/releases/download/cx26.3.0-6/windoof-wine-cx26.3.0-6-x86_64.tar.xz"
+sha256 = "fe642a5aff19595ca4c1bda048a42d83c5505db28e20498dbd4a6650a32abf0c"
 root = "wine"
 wine_bin = "bin/wine"
 wineserver_bin = "bin/wineserver"
