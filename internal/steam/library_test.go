@@ -112,8 +112,9 @@ func TestScanAppsInstalledFlag(t *testing.T) {
 		t.Fatalf("apps: %v", apps)
 	}
 	want := []bool{true, true, true, false}
+	flags := []int{4, 6, 1030, 2}
 	for i, a := range apps {
-		if a.Installed != want[i] || a.AppID != 100+i || a.Library != lib {
+		if a.Installed != want[i] || a.StateFlags != flags[i] || a.AppID != 100+i || a.Library != lib {
 			t.Fatalf("app %d: %+v", i, a)
 		}
 	}
@@ -135,5 +136,41 @@ func TestMatchUnicode(t *testing.T) {
 	}
 	if len(steam.Match(apps, "zzz")) != 0 || len(steam.Match(apps, "77")) != 0 {
 		t.Fatal("unexpected match")
+	}
+}
+
+func TestScanAppsBuildID(t *testing.T) {
+	lib := t.TempDir()
+	sa := filepath.Join(lib, "steamapps")
+	write(t, filepath.Join(sa, "appmanifest_100.acf"), "\"AppState\"\n{\n\t\"appid\"\t\"100\"\n\t\"name\"\t\"With\"\n\t\"buildid\"\t\"12345\"\n\t\"installdir\"\t\"A\"\n}\n")
+	write(t, filepath.Join(sa, "appmanifest_101.acf"), manifest(101, "Without", "B", 4))
+	apps, err := steam.ScanApps([]string{lib})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(apps) != 2 {
+		t.Fatalf("apps: %v", apps)
+	}
+	for _, a := range apps {
+		want := ""
+		if a.AppID == 100 {
+			want = "12345"
+		}
+		if a.BuildID != want {
+			t.Fatalf("app %d: build id %q, want %q", a.AppID, a.BuildID, want)
+		}
+	}
+}
+
+func TestLibraryReadable(t *testing.T) {
+	lib := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(lib, "steamapps"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if !steam.LibraryReadable(lib) {
+		t.Fatal("existing library should be readable")
+	}
+	if steam.LibraryReadable(filepath.Join(lib, "missing")) {
+		t.Fatal("missing library should not be readable")
 	}
 }

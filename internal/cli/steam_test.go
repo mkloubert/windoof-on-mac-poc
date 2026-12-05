@@ -87,6 +87,7 @@ func TestWriteSteamList(t *testing.T) {
 		{App: steam.App{AppID: 400, Name: "Portal"}, NeedsRun: true, FixID: "portal", FixRev: 3, Applied: 1, Held: 3},
 		{App: steam.App{AppID: 500, Name: "Shooter"}, Anticheat: "eac"},
 		{App: steam.App{AppID: 600, Name: "Metal"}, FixID: "metal", FixRev: 1, D3DMetal: true},
+		{App: steam.App{AppID: 700, Name: "Red Alert"}, FixID: "ra2", FixRev: 1, Applied: 1, Anticheat: "eac", GameFilesNote: ui.NoteSteamGameFilesUserChanged},
 	}
 	at := time.Date(2026, 11, 30, 12, 0, 0, 0, time.Local)
 	changes := []prefix.SteamChange{{AppID: 400, FixID: "portal", From: 1, To: 2, At: at}}
@@ -112,6 +113,9 @@ func TestWriteSteamList(t *testing.T) {
 	for _, l := range lines {
 		if strings.HasPrefix(l, "400") && !strings.Contains(l, ui.MsgSteamStartRun) {
 			t.Errorf("portal line %q", l)
+		}
+		if strings.HasPrefix(l, "700") && !strings.Contains(l, ui.MsgSteamNoteAnticheat("eac")+"; "+ui.NoteSteamGameFilesUserChanged) {
+			t.Errorf("red alert line %q", l)
 		}
 		if strings.HasPrefix(l, "32360") && strings.Contains(l, ui.MsgSteamStartRun) {
 			t.Errorf("monkey line %q", l)

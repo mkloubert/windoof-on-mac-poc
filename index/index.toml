@@ -12,7 +12,7 @@
 #
 # Raise `version` by one each time you publish a new index.
 
-version = 12
+version = 13
 
 # ---------------------------------------------------------------------------
 # Runtimes (Wine builds)
@@ -256,6 +256,21 @@ root = "steam-webhelper"
 default = true
 prefix_dlls = { x86_64 = ["x86_64-windows/winmm.dll"] }
 prefix_from_runtime = [ { from = "lib/wine/x86_64-windows/winmm.dll", to = "x86_64/winmm_orig.dll" } ]
+
+# cnc-ddraw for Red Alert 2 and Yuri's Revenge. It is a ddraw.dll that draws
+# the game in a window or in full screen. This build is a fork of cnc-ddraw
+# (commit 7f9fef19106fed8892311e815afa61571c9d9161, release
+# v1.1.0-wine-menu.1) that scales the menus under Wine. License: MIT.
+# Mirrored in windoof-wine. It is not part of any profile. Only Steam fixes
+# use it, with `game_files` (it is copied into the game folder).
+[[component]]
+name = "cnc-ddraw-ra2"
+version = "7f9fef1-1"
+source = "url"
+url = "https://github.com/mkloubert/windoof-wine/releases/download/cncddraw-ra2-7f9fef1-1/windoof-cncddraw-ra2-7f9fef1-1.tar.xz"
+sha256 = "13092e5361cb6e3f47b869fba30f5181f88ac140d5eacf33e9b5ef73db305727"
+root = "cnc-ddraw-ra2"
+game_files = [ { from = "ddraw.dll", to = "ddraw.dll" }, { from = "ddraw.ini", to = "ddraw.ini" } ]
 
 # D3DMetal (Direct3D 11/12 -> Metal) from Apple's Game Porting Toolkit.
 # Never downloaded. The user imports it with `windoof setup-gptk`.

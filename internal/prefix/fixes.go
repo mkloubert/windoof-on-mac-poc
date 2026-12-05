@@ -133,6 +133,11 @@ func ApplyStatefulAuto(ctx context.Context, m Manager, st *State, e fixes.Entry,
 		}
 	}
 	st.setApplied(appid, e.ID, e.Revision)
+	var refs []string
+	for _, c := range e.GameFiles.Components {
+		refs = append(refs, c.String())
+	}
+	st.setGameComponents(appid, refs)
 	st.clearSteamHeld(appid, e.ID)
 	if had {
 		st.addSteamChange(SteamChange{AppID: appid, FixID: e.ID, From: old, To: e.Revision, At: m.now()})

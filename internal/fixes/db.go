@@ -34,6 +34,8 @@ import (
 type DB struct {
 	local []Entry
 	index []Entry
+	// tooNew lists IDs of entries that need a newer windoof. They are not errors.
+	tooNew []string
 }
 
 // Query describes the program to look up.
@@ -50,12 +52,37 @@ type Query struct {
 func Load(indexFixesDir, localDir string) (*DB, []error) {
 	var errs []error
 	db := &DB{}
-	db.index = loadDir(indexFixesDir, "index", true, &errs)
-	db.local = loadDir(localDir, "local", false, &errs)
+	db.index = loadDir(indexFixesDir, "index", true, false, &errs, &db.tooNew)
+	plainTooNew := slices.Clone(db.tooNew)
+	gated := loadDir(filepath.Join(indexFixesDir, "gated"), "index", true, true, &errs, &db.tooNew)
+	seen := map[string]bool{}
+	for _, e := range db.index {
+		seen[e.ID] = true
+	}
+	for _, id := range plainTooNew {
+		seen[id] = true
+	}
+	for _, e := range gated {
+		if seen[e.ID] {
+			errs = append(errs, ui.ErrEntryDuplicateGated(e.ID))
+			continue
+		}
+		seen[e.ID] = true
+		db.index = append(db.index, e)
+	}
+	db.local = loadDir(localDir, "local", false, false, &errs, &db.tooNew)
 	return db, errs
 }
 
-func loadDir(dir, source string, validate bool, errs *[]error) []Entry {
+// TooNew returns the IDs of entries skipped because they need a newer windoof.
+func (db *DB) TooNew() []string {
+	if db == nil {
+		return nil
+	}
+	return db.tooNew
+}
+
+func loadDir(dir, source string, validate, gated bool, errs *[]error, tooNew *[]string) []Entry {
 	files, err := filepath.Glob(filepath.Join(dir, "*.toml"))
 	if err != nil {
 		*errs = append(*errs, err)
@@ -78,6 +105,18 @@ func loadDir(dir, source string, validate bool, errs *[]error) []Entry {
 			e.ID = strings.TrimSuffix(filepath.Base(f), filepath.Ext(f))
 		}
 		e.Source = source
+		if err := CheckMinWindoof(e.ID, e.MinWindoof); err != nil {
+			*errs = append(*errs, fmt.Errorf("%s: %w", f, err))
+			continue
+		}
+		if gated && e.MinWindoof == "" {
+			*errs = append(*errs, fmt.Errorf("%s: %w", f, ui.ErrEntryGatedNoMinWindoof(e.ID)))
+			continue
+		}
+		if NeedsNewer(e.MinWindoof, ClientVersion) {
+			*tooNew = append(*tooNew, e.ID)
+			continue
+		}
 		if validate {
 			if err := Validate(e); err != nil {
 				*errs = append(*errs, fmt.Errorf("%s: %w", f, err))
@@ -88,6 +127,9 @@ func loadDir(dir, source string, validate bool, errs *[]error) []Entry {
 			continue
 		} else if e.Match.SHA256 == nil && e.Match.Exe == "" && e.Match.SteamAppID == 0 {
 			*errs = append(*errs, fmt.Errorf("%s: %w", f, errors.New(ui.MsgNoMatch)))
+			continue
+		} else if err := CheckGameFiles(e); err != nil {
+			*errs = append(*errs, fmt.Errorf("%s: %w", f, err))
 			continue
 		}
 		out = append(out, e)
@@ -171,4 +213,27 @@ func (db *DB) Count() int {
 		return 0
 	}
 	return len(db.local) + len(db.index)
+}
+
+// Drop removes every entry (index and local) for which check returns an
+// error. It returns those errors, wrapped with the entry ID.
+func (db *DB) Drop(check func(Entry) error) []error {
+	if db == nil {
+		return nil
+	}
+	var errs []error
+	keep := func(list []Entry) []Entry {
+		out := list[:0]
+		for _, e := range list {
+			if err := check(e); err != nil {
+				errs = append(errs, ui.ErrEntryWrap(e.ID, err))
+				continue
+			}
+			out = append(out, e)
+		}
+		return out
+	}
+	db.local = keep(db.local)
+	db.index = keep(db.index)
+	return errs
 }

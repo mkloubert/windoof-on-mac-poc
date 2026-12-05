@@ -1,0 +1,31 @@
+# Command & Conquer: Red Alert 2 and Yuri's Revenge (Steam, AppID 2229850).
+#
+# Steam's own DDrawCompat does not work under Wine. Wine's own ddraw fails
+# too. Upstream cnc-ddraw works, but it leaves the menus small. The component
+# cnc-ddraw-ra2 is a fork that scales the menus. It is put into the game folder
+# with game_files. The DllOverrides below make Wine load that ddraw.dll for
+# game.exe (Red Alert 2) and gamemd.exe (Yuri's Revenge).
+# Sound is only clean with the runtime windoof-wine-cx26.3.0-6.
+
+id = "cnc-red-alert-2-yuris-revenge"
+revision = 1
+min_windoof = "0.7.0"
+notes = "cnc-ddraw-ra2 (menus scaled) instead of Steam's DDrawCompat. Needs runtime windoof-wine-cx26.3.0-6 for clean sound."
+
+[match]
+steam_appid = 2229850
+
+[game_files]
+components = [ { name = "cnc-ddraw-ra2", version = "7f9fef1-1" } ]
+
+[[registry]]
+key = 'HKEY_CURRENT_USER\Software\Wine\AppDefaults\game.exe\DllOverrides'
+name = "ddraw"
+type = "REG_SZ"
+value = "native,builtin"
+
+[[registry]]
+key = 'HKEY_CURRENT_USER\Software\Wine\AppDefaults\gamemd.exe\DllOverrides'
+name = "ddraw"
+type = "REG_SZ"
+value = "native,builtin"

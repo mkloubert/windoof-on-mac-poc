@@ -22,11 +22,13 @@ import (
 	"os"
 
 	"github.com/mkloubert/windoof-on-mac-poc/internal/cli"
+	"github.com/mkloubert/windoof-on-mac-poc/internal/fixes"
 )
 
 var version = "dev"
 
 func main() {
+	fixes.ClientVersion = version
 	if err := cli.NewRoot(version).Execute(); err != nil {
 		var exit cli.ExitError
 		if errors.As(err, &exit) {

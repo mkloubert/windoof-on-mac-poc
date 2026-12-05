@@ -116,3 +116,34 @@ One table that says how Windows Steam is installed and started:
 Fix entries for Steam games match by `[match] steam_appid`. Two more fields
 help with them: `needs_windoof_run = true` (start only with
 `windoof steam run`) and `anticheat = "eac"` or `"battleye"` (a note only).
+
+## Files for game folders (`game_files`)
+
+Some games need a file next to their exe (for example a `ddraw.dll`). Two
+parts work together:
+
+- A component lists `game_files = [ { from = "...", to = "..." } ]`.
+  - `from` is a relative path inside the component (after `root`), `to` is a
+    relative path inside the game folder. No `..`, no absolute paths.
+  - `to` must be unique in the list, case does not matter.
+  - Such a component must not have `default = true`. It is used only by fixes.
+- A fix lists `[game_files] components = [ { name = "...", version = "..." } ]`.
+  - The fix needs `[match] steam_appid`.
+  - The version is exact. A new component version reaches users only with a
+    new revision of the fix.
+
+Rules for index authors:
+
+- Never change the case of a `to` in a later revision.
+- To retire a fix with game files, first publish a revision without
+  `[game_files]`. Windoof then puts Steam's originals back. If you only remove
+  the fix file, the files stay in the game folder.
+
+## Fixes for newer windoof (`min_windoof`, `fixes/gated/`)
+
+A fix can set `min_windoof = "0.7.0"`. An older windoof skips it and shows a
+note ("update windoof"). It is not an error.
+
+Fixes with a field that old windoof does not know (like `[game_files]`) go into
+`fixes/gated/`. Every fix there must have `min_windoof`. Old windoof versions
+do not read `fixes/gated/`, so they never see these fixes.

@@ -430,3 +430,103 @@ func TestRollbackNoHoldOutsideSteam(t *testing.T) {
 		t.Errorf("held %+v", got.SteamHeld)
 	}
 }
+
+const ra2AppID = 2229850
+
+// gameFix is a Steam fix with the given game file components. A dep makes
+// the fix fail when the dep installer fails.
+func gameFix(rev int, refs ...string) fixes.Entry {
+	e := fixes.Entry{ID: "ra2", Revision: rev, Match: fixes.Match{SteamAppID: ra2AppID}}
+	for _, r := range refs {
+		name, version, _ := strings.Cut(r, "@")
+		e.GameFiles.Components = append(e.GameFiles.Components, fixes.ComponentRef{Name: name, Version: version})
+	}
+	return e
+}
+
+// failDeps is a dep installer that always fails.
+type failDeps struct{}
+
+func (failDeps) Install(context.Context, string, *prefix.State, wine.Env) error {
+	return os.ErrInvalid
+}
+
+func TestApplyStatefulAutoRecordsGameComponents(t *testing.T) {
+	m, st, w, _, _ := steamSetup(t)
+	e := gameFix(1, "cnc-ddraw-ra2@7f9fef1-1")
+	if _, err := prefix.ApplyStatefulAuto(context.Background(), m, st, e, ra2AppID, "", w, nil); err != nil {
+		t.Fatal(err)
+	}
+	got := st.SteamGameComponentsFor(ra2AppID)
+	if len(got) != 1 || got[0] != "cnc-ddraw-ra2@7f9fef1-1" {
+		t.Errorf("record %v", got)
+	}
+	// The steam entry (appid 0) never records.
+	s := gameFix(1, "x@1")
+	s.ID = "steam"
+	if _, err := prefix.ApplyStatefulAuto(context.Background(), m, st, s, 0, "", w, nil); err != nil {
+		t.Fatal(err)
+	}
+	if len(st.SteamGameComponents) != 1 {
+		t.Errorf("appid 0 recorded: %v", st.SteamGameComponents)
+	}
+}
+
+func TestApplyStatefulAutoNewRevisionWithoutGameFilesClearsRecord(t *testing.T) {
+	m, st, w, _, _ := steamSetup(t)
+	ctx := context.Background()
+	if _, err := prefix.ApplyStatefulAuto(ctx, m, st, gameFix(1, "a@1"), ra2AppID, "", w, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := prefix.ApplyStatefulAuto(ctx, m, st, gameFix(2), ra2AppID, "", w, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := st.SteamGameComponentsFor(ra2AppID); got != nil {
+		t.Errorf("record %v", got)
+	}
+	if st.SteamGameComponents != nil {
+		t.Errorf("empty map kept: %v", st.SteamGameComponents)
+	}
+}
+
+func TestApplyStatefulAutoFailureKeepsRecord(t *testing.T) {
+	m, st, w, _, _ := steamSetup(t)
+	ctx := context.Background()
+	if _, err := prefix.ApplyStatefulAuto(ctx, m, st, gameFix(1, "a@1"), ra2AppID, "", w, nil); err != nil {
+		t.Fatal(err)
+	}
+	e := gameFix(2, "a@2")
+	e.Settings.Deps = []string{"vcrun2022"}
+	if _, err := prefix.ApplyStatefulAuto(ctx, m, st, e, ra2AppID, "", w, failDeps{}); err == nil {
+		t.Fatal("no error")
+	}
+	if got := st.SteamGameComponentsFor(ra2AppID); len(got) != 1 || got[0] != "a@1" {
+		t.Errorf("record %v", got)
+	}
+}
+
+func TestRollbackRestoresGameComponents(t *testing.T) {
+	m, st, w, _, _ := steamSetup(t)
+	ctx := context.Background()
+	apply := func(e fixes.Entry) {
+		t.Helper()
+		if _, err := prefix.ApplyStatefulAuto(ctx, m, st, e, ra2AppID, "", w, nil); err != nil {
+			t.Fatal(err)
+		}
+		if err := m.Save(*st); err != nil {
+			t.Fatal(err)
+		}
+	}
+	apply(gameFix(1, "a@1"))
+	apply(gameFix(2, "a@2"))
+	if err := m.Rollback("steam"); err != nil {
+		t.Fatal(err)
+	}
+	got, err := m.Load("steam")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c := got.SteamGameComponentsFor(ra2AppID); len(c) != 1 || c[0] != "a@1" {
+		t.Errorf("record %v", c)
+	}
+}

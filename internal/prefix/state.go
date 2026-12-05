@@ -54,6 +54,10 @@ type State struct {
 	// AppID, then fix ID, then revision. One fix can match several games,
 	// and each game needs its own per-program values.
 	SteamApplied map[int]map[string]int `json:"steam_applied,omitempty"`
+	// SteamGameComponents records the game file components ("name@version")
+	// that the applied fix revision of a Steam app wants, per AppID. Sync
+	// uses it to place the files into the game folder.
+	SteamGameComponents map[int][]string `json:"steam_game_components,omitempty"`
 	// SteamHeld holds back fixes that `windoof upgrade steam --rollback`
 	// undid: AppID, then fix ID, then the revision that was undone. Sync
 	// does not apply that revision (or an older one) again. A newer
@@ -112,6 +116,31 @@ func (s *State) setApplied(appid int, id string, rev int) {
 		s.SteamApplied[appid] = map[string]int{}
 	}
 	s.SteamApplied[appid][id] = rev
+}
+
+// SteamGameComponentsFor returns the game file components that the applied
+// fix revision of appid wants. It is nil when there are none.
+func (s State) SteamGameComponentsFor(appid int) []string {
+	return s.SteamGameComponents[appid]
+}
+
+// setGameComponents records the wanted components of appid. An empty list
+// deletes the record, and an empty map becomes nil. appid 0 never records.
+func (s *State) setGameComponents(appid int, refs []string) {
+	if appid == 0 {
+		return
+	}
+	if len(refs) == 0 {
+		delete(s.SteamGameComponents, appid)
+		if len(s.SteamGameComponents) == 0 {
+			s.SteamGameComponents = nil
+		}
+		return
+	}
+	if s.SteamGameComponents == nil {
+		s.SteamGameComponents = map[int][]string{}
+	}
+	s.SteamGameComponents[appid] = slices.Clone(refs)
 }
 
 // SteamAppliedRev returns the revision of fix id that sync applied for the

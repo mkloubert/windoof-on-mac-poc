@@ -27,6 +27,7 @@ import (
 
 	"github.com/mkloubert/windoof-on-mac-poc/internal/apps"
 	"github.com/mkloubert/windoof-on-mac-poc/internal/fixes"
+	"github.com/mkloubert/windoof-on-mac-poc/internal/gamefiles"
 	"github.com/mkloubert/windoof-on-mac-poc/internal/launch"
 	"github.com/mkloubert/windoof-on-mac-poc/internal/peinfo"
 	"github.com/mkloubert/windoof-on-mac-poc/internal/prefix"
@@ -46,6 +47,9 @@ type GameStatus struct {
 	D3DMetal  bool   // the fix asks for D3DMetal, which the Steam prefix does not support
 	Anticheat string // "", "eac" or "battleye"
 	Exe       string // unix path of the game exe (empty: not found)
+	// GameFilesNote says when the game files of the fix are not in place
+	// (empty: nothing to say).
+	GameFilesNote string
 }
 
 // game is a GameStatus with its fix entry.
@@ -80,7 +84,7 @@ func (s Service) List(ctx context.Context) ([]GameStatus, error) {
 		return nil, err
 	}
 	games, _ := s.games()
-	return statuses(games, st), nil
+	return statuses(games, st, s.prefixDir()), nil
 }
 
 // Changes returns the fixes that sync applied again in a newer revision,
@@ -94,8 +98,9 @@ func (s Service) Changes() ([]prefix.SteamChange, error) {
 }
 
 // statuses returns the status of the games, with the applied and held
-// revisions from st.
-func statuses(games []game, st prefix.State) []GameStatus {
+// revisions from st and the game files note from the ledgers in the prefix
+// at dir.
+func statuses(games []game, st prefix.State, dir string) []GameStatus {
 	out := make([]GameStatus, 0, len(games))
 	for _, g := range games {
 		gs := g.GameStatus
@@ -107,6 +112,7 @@ func statuses(games []game, st prefix.State) []GameStatus {
 				gs.Held = 0
 			}
 		}
+		gs.GameFilesNote = gameFilesNote(dir, g.App.AppID, st)
 		out = append(out, gs)
 	}
 	return out
@@ -116,6 +122,13 @@ func statuses(games []game, st prefix.State) []GameStatus {
 // game: by AppID, then by the SHA-256 and name of its exe. The returned
 // error collects the problems of single files and games.
 func (s Service) games() ([]game, error) {
+	out, _, err := s.scan()
+	return out, err
+}
+
+// scan is games, and also returns the AppIDs of all app manifests found,
+// also of games that Steam still downloads or updates.
+func (s Service) scan() ([]game, map[int]bool, error) {
 	dir := s.prefixDir()
 	steamDir := s.SteamDir()
 	var errs []error
@@ -129,7 +142,9 @@ func (s Service) games() ([]game, error) {
 	}
 	appinfo := filepath.Join(steamDir, "appcache", "appinfo.vdf")
 	var out []game
+	known := map[int]bool{}
 	for _, app := range list {
+		known[app.AppID] = true
 		if !app.Installed {
 			continue
 		}
@@ -158,7 +173,7 @@ func (s Service) games() ([]game, error) {
 		}
 		out = append(out, g)
 	}
-	return out, errors.Join(errs...)
+	return out, known, errors.Join(errs...)
 }
 
 // gameExeCache keeps the results of steam.GameExe for the life of the
@@ -434,7 +449,7 @@ func (s Service) sync(ctx context.Context, retry bool, only int) ([]GameStatus, 
 		}
 	}
 
-	games, scanErr := s.games()
+	games, known, scanErr := s.scan()
 	out := s.out()
 	for _, g := range games {
 		if !g.hasFix || (only > 0 && g.App.AppID != only) {
@@ -453,6 +468,21 @@ func (s Service) sync(ctx context.Context, retry bool, only int) ([]GameStatus, 
 			fmt.Fprintln(out, ui.MsgSteamFixApplied(g.App.AppID, g.App.Name, g.entry.ID, g.entry.Revision))
 		}
 	}
+	for _, g := range games {
+		if only > 0 && g.App.AppID != only {
+			continue
+		}
+		r.gameFiles(ctx, retry, g.App)
+	}
+	// Backups of games that are gone are dropped only when the scan saw
+	// every library and manifest.
+	if scanErr == nil {
+		// Like scan errors, the watcher logs these only when the log is
+		// open anyway.
+		if err := gamefiles.Cleanup(s.prefixDir(), known, steam.LibraryReadable); err != nil && (retry || log.f != nil) {
+			r.logErr(ui.ErrSteamSync(err))
+		}
+	}
 	// Scan errors are only logged when the log is open anyway: the watcher
 	// would write the same error every few seconds.
 	if scanErr != nil && log.f != nil {
@@ -466,5 +496,5 @@ func (s Service) sync(ctx context.Context, retry bool, only int) ([]GameStatus, 
 	if log.f != nil {
 		fmt.Fprintln(out, ui.MsgRunLog(log.f.Name()))
 	}
-	return statuses(games, st), nil
+	return statuses(games, st, s.prefixDir()), nil
 }

@@ -57,6 +57,15 @@ const (
 	MsgNoMatch   = "no match key (sha256, exe or steam_appid)"
 )
 
+func ErrEntryMinWindoof(id, v string) error {
+	return fmt.Errorf("entry %s: min_windoof %q must look like 1.2.3", id, v)
+}
+func ErrEntryGatedNoMinWindoof(id string) error {
+	return fmt.Errorf("entry %s: entries in gated/ need min_windoof", id)
+}
+func ErrEntryDuplicateGated(id string) error {
+	return fmt.Errorf("entry %s: ID already used outside gated/", id)
+}
 func ErrEntryNoMatch(id string) error { return fmt.Errorf("entry %s: %s", id, MsgNoMatch) }
 func ErrEntryBadAppID(id string) error {
 	return fmt.Errorf("entry %s: steam_appid must not be negative", id)
@@ -73,7 +82,46 @@ func ErrEntryOverrideNotAllowed(id, dll, v string) error {
 func ErrEntryReservedID(id, prefix string) error {
 	return fmt.Errorf("entry %s: IDs that start with %q are reserved for windoof", id, prefix)
 }
+func ErrEntryGameFilesNeedsAppID(id string) error {
+	return fmt.Errorf("entry %s: game_files needs steam_appid", id)
+}
+func ErrEntryGameFilesComponent(id, ref string) error {
+	return fmt.Errorf("entry %s: game_files component %q is not valid or has no game_files", id, ref)
+}
+func ErrGameFilesComponent(ref string, err error) error {
+	return fmt.Errorf("game_files component %s: %w", ref, err)
+}
+func ErrGameFilesRef(ref string) error {
+	return fmt.Errorf("game_files component %q is not in the index or has no game_files", ref)
+}
 func ErrEntryWrap(id string, err error) error { return fmt.Errorf("entry %s: %w", id, err) }
+
+// Game files that windoof places into a Steam game folder.
+func ErrGameFilePath(to string) error {
+	return fmt.Errorf("game file path %q is not a safe relative path", to)
+}
+func ErrGameFileDup(to string) error { return fmt.Errorf("game file path %q is listed twice", to) }
+func ErrGameFileOutside(to string) error {
+	return fmt.Errorf("game file %q would be outside the game folder", to)
+}
+func ErrGameFileSymlink(path string) error {
+	return fmt.Errorf("%s is a symbolic link; windoof does not change it", path)
+}
+func ErrGameFileNotRegular(path string) error {
+	return fmt.Errorf("%s is not a regular file; windoof does not change it", path)
+}
+func ErrGameFilesStore(path string) error {
+	return fmt.Errorf("%s is a symbolic link or not a folder; windoof does not use it", path)
+}
+func ErrSteamInstallDir(dir string) error {
+	return fmt.Errorf("the game folder name %q in the app manifest is not a safe folder name; windoof does not change this game", dir)
+}
+func ErrGameFilesDupComponent(ref string) error {
+	return fmt.Errorf("game_files component %q is listed twice", ref)
+}
+func ErrGameFileBackup(path string) error {
+	return fmt.Errorf("the backup %s is missing or was changed; the game file stays as it is", path)
+}
 
 // Download and extraction.
 func DownloadProgress(done, total int64) string {
@@ -137,6 +185,12 @@ func ErrIndexName(what, v string) error {
 }
 func ErrIndexPath(what, p string) error {
 	return fmt.Errorf("%s: path %q must be relative and must not contain \"..\"", what, p)
+}
+func ErrIndexGameFilesDup(what, to string) error {
+	return fmt.Errorf("%s: game_files target %q is used twice", what, to)
+}
+func ErrIndexGameFilesDefault(what string) error {
+	return fmt.Errorf("%s: a component with game_files must not be default", what)
 }
 func ErrIndexFromRuntimeTo(what, to string) error {
 	return fmt.Errorf("%s: prefix_from_runtime target %q must be \"x86_64/<name>.dll\" or \"i386/<name>.dll\"", what, to)
@@ -207,6 +261,11 @@ func ErrSignKeyExists(path string) error {
 // MsgIndexSkipped warns that index entries were skipped while loading.
 func MsgIndexSkipped(n int, first error) string {
 	return fmt.Sprintf("index: %d entries skipped: %v", n, first)
+}
+
+// MsgFixesNeedNewer tells that some fixes need a newer windoof.
+func MsgFixesNeedNewer(ids []string) string {
+	return fmt.Sprintf("some fixes need a newer windoof: %s. Update windoof to use them.", strings.Join(ids, ", "))
 }
 
 // Runtimes.
@@ -833,6 +892,27 @@ func MsgSteamNoteHeld(rev int) string {
 
 // MsgSteamNoteD3DMetal is the NOTE of a fix that asks for D3DMetal.
 const MsgSteamNoteD3DMetal = "d3dmetal is not supported in the Steam prefix"
+
+// NoteSteamGameFilesUserChanged is the NOTE of a game whose game files
+// were changed by the user. Sync leaves them alone; deleting them brings
+// windoof's files back at the next sync.
+const NoteSteamGameFilesUserChanged = "game files changed by you; delete them to get windoof's files back"
+
+// NoteSteamGameFilesPending is the NOTE of a game whose fix wants game
+// files that are not in place yet.
+const NoteSteamGameFilesPending = "game files: will be set at next sync"
+
+// MsgSteamGameFilesPlaced is printed when sync put n game files of windoof
+// into the folder of a game.
+func MsgSteamGameFilesPlaced(appid int, name string, n int) string {
+	return fmt.Sprintf("Put %d game files of windoof into %s (%d)", n, name, appid)
+}
+
+// MsgSteamGameFilesRestored is printed when sync gave n game files of a game
+// back to the game (original files put back or windoof's files removed).
+func MsgSteamGameFilesRestored(appid int, name string, n int) string {
+	return fmt.Sprintf("Gave %d game files back to %s (%d)", n, name, appid)
+}
 
 // MsgSteamListFix is the FIX column: the fix ID, the applied revision (0:
 // not applied yet) and the revision in the index.

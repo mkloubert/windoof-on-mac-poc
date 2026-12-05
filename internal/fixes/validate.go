@@ -129,6 +129,9 @@ func Validate(e Entry) error {
 	if ReservedID(e.ID) {
 		return ui.ErrEntryReservedID(e.ID, ReservedIDPrefix)
 	}
+	if err := CheckMinWindoof(e.ID, e.MinWindoof); err != nil {
+		return err
+	}
 	m := e.Match
 	if len(m.SHA256) == 0 && m.Exe == "" && m.SteamAppID == 0 {
 		return ui.ErrEntryNoMatch(e.ID)
@@ -157,6 +160,27 @@ func Validate(e Entry) error {
 	for _, r := range e.Registry {
 		if err := CheckRegValue(r); err != nil {
 			return ui.ErrEntryWrap(e.ID, err)
+		}
+	}
+	return CheckGameFiles(e)
+}
+
+var refPartRe = regexp.MustCompile(`^[A-Za-z0-9._+-]+$`)
+
+func safeRefPart(s string) bool { return refPartRe.MatchString(s) && s != "." && s != ".." }
+
+// CheckGameFiles checks the shape of game_files: safe names and versions,
+// and a Steam app ID. Local entries use it too.
+func CheckGameFiles(e Entry) error {
+	if len(e.GameFiles.Components) == 0 {
+		return nil
+	}
+	if e.Match.SteamAppID == 0 {
+		return ui.ErrEntryGameFilesNeedsAppID(e.ID)
+	}
+	for _, r := range e.GameFiles.Components {
+		if !safeRefPart(r.Name) || !safeRefPart(r.Version) {
+			return ui.ErrEntryGameFilesComponent(e.ID, r.String())
 		}
 	}
 	return nil

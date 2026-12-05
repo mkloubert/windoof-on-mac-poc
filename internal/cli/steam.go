@@ -121,6 +121,9 @@ func writeSteamList(w io.Writer, games []steamapp.GameStatus, changes []prefix.S
 			if g.Held > 0 {
 				notes = append(notes, ui.MsgSteamNoteHeld(g.Held))
 			}
+			if g.GameFilesNote != "" {
+				notes = append(notes, g.GameFilesNote)
+			}
 			note := "-"
 			if len(notes) > 0 {
 				note = strings.Join(notes, "; ")

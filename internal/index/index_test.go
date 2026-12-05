@@ -608,3 +608,158 @@ prefix_from_runtime = [ { from = "lib/winmm.dll", to = "x86_64/winmm_orig.dll" }
 		t.Errorf("prefix_from_runtime %+v", idx.Components[0].PrefixFromRuntime)
 	}
 }
+
+func TestComponentGameFilesValid(t *testing.T) {
+	sha := strings.Repeat("a", 64)
+	data := "version = 12\n[[component]]\nname = \"cnc\"\nversion = \"1\"\nsource = \"url\"\nurl = \"u\"\nsha256 = \"" + sha + "\"\ndefault = false\n" +
+		"game_files = [{from=\"ddraw.dll\", to=\"ddraw.dll\"}, {from=\"ddraw.ini\", to=\"sub/ddraw.ini\"}]\n"
+	idx, errs := loadString(t, data)
+	if len(errs) != 0 || len(idx.Components) != 1 {
+		t.Fatalf("errs %v, components %d", errs, len(idx.Components))
+	}
+	c := idx.Components[0]
+	if len(c.GameFiles) != 2 || !c.HasGameFiles() {
+		t.Errorf("game_files %+v", c.GameFiles)
+	}
+}
+
+func TestComponentGameFilesRejected(t *testing.T) {
+	sha := strings.Repeat("a", 64)
+	cases := map[string]string{
+		"abs":       `default = false` + "\n" + `game_files = [{from="a", to="/abs"}]`,
+		"dotdot":    `default = false` + "\n" + `game_files = [{from="a", to="../x"}]`,
+		"emptyfrom": `default = false` + "\n" + `game_files = [{from="", to="a"}]`,
+		"emptyto":   `default = false` + "\n" + `game_files = [{from="a", to=""}]`,
+		"backslash": `default = false` + "\n" + `game_files = [{from="a", to='a\b'}]`,
+		"dup":       `default = false` + "\n" + `game_files = [{from="a", to="x/y"}, {from="b", to="x/./y"}]`,
+		"dupcase":   `default = false` + "\n" + `game_files = [{from="a", to="DDraw.dll"}, {from="b", to="ddraw.DLL"}]`,
+		"dupcase2":  `default = false` + "\n" + `game_files = [{from="a", to="Sub/a.ini"}, {from="b", to="sub/./A.ini"}]`,
+		"default":   `default = true` + "\n" + `game_files = [{from="a", to="a"}]`,
+	}
+	for name, extra := range cases {
+		t.Run(name, func(t *testing.T) {
+			data := "version = 12\n[[component]]\nname = \"c\"\nversion = \"1\"\nsource = \"url\"\nurl = \"u\"\nsha256 = \"" + sha + "\"\n" + extra + "\n"
+			idx, errs := loadString(t, data)
+			if len(errs) != 1 || len(idx.Components) != 0 {
+				t.Errorf("errs %v, components %d", errs, len(idx.Components))
+			}
+		})
+	}
+}
+
+func loadWithFix(t *testing.T, comp, fix string) (*Index, []error) {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "index.toml"), []byte("version = 12\n"+comp), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "fixes"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "fixes", "gf.toml"), []byte(fix), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return Load(dir, "")
+}
+
+const gfFix = "id = \"gf-fix\"\n[match]\nsteam_appid = 77\n[game_files]\ncomponents = [{name=\"cnc\", version=\"1\"}]\n"
+
+func gfComponent(extra string) string {
+	return "[[component]]\nname = \"cnc\"\nversion = \"1\"\nsource = \"url\"\nurl = \"u\"\nsha256 = \"" +
+		strings.Repeat("a", 64) + "\"\ndefault = false\n" + extra + "\n"
+}
+
+func TestFixGameFilesOK(t *testing.T) {
+	idx, errs := loadWithFix(t, gfComponent(`game_files = [{from="a", to="a"}]`), gfFix)
+	if len(errs) != 0 {
+		t.Fatal(errs)
+	}
+	if _, ok := idx.Fixes.Lookup(fixes.Query{SteamAppID: 77}); !ok {
+		t.Error("fix missing")
+	}
+}
+
+func TestFixGameFilesUnknownComponent(t *testing.T) {
+	idx, errs := loadWithFix(t, gfComponent(`game_files = [{from="a", to="a"}]`), strings.Replace(gfFix, "cnc", "nope", 1))
+	if _, ok := idx.Fixes.Lookup(fixes.Query{SteamAppID: 77}); ok {
+		t.Error("fix must be dropped")
+	}
+	if len(errs) != 1 || !strings.Contains(errs[0].Error(), "gf-fix") {
+		t.Errorf("errs %v", errs)
+	}
+}
+
+func TestFixGameFilesComponentWithoutGameFiles(t *testing.T) {
+	idx, errs := loadWithFix(t, gfComponent(""), gfFix)
+	if _, ok := idx.Fixes.Lookup(fixes.Query{SteamAppID: 77}); ok {
+		t.Error("fix must be dropped")
+	}
+	if len(errs) != 1 || !strings.Contains(errs[0].Error(), "gf-fix") {
+		t.Errorf("errs %v", errs)
+	}
+}
+
+func TestFixGameFilesDupTargetAcrossComponents(t *testing.T) {
+	comps := gfComponent(`game_files = [{from="a", to="Sub/DDraw.dll"}]`) +
+		strings.Replace(gfComponent(`game_files = [{from="b", to="sub/ddraw.dll"}]`), `name = "cnc"`, `name = "other"`, 1)
+	fix := strings.Replace(gfFix, `components = [{name="cnc", version="1"}]`,
+		`components = [{name="cnc", version="1"}, {name="other", version="1"}]`, 1)
+	idx, errs := loadWithFix(t, comps, fix)
+	if _, ok := idx.Fixes.Lookup(fixes.Query{SteamAppID: 77}); ok {
+		t.Error("fix must be dropped")
+	}
+	if len(errs) != 1 || !strings.Contains(errs[0].Error(), "gf-fix") || !strings.Contains(errs[0].Error(), "ddraw.dll") {
+		t.Errorf("errs %v", errs)
+	}
+}
+
+func TestFixGameFilesDupComponentRef(t *testing.T) {
+	fix := strings.Replace(gfFix, `components = [{name="cnc", version="1"}]`,
+		`components = [{name="cnc", version="1"}, {name="cnc", version="1"}]`, 1)
+	idx, errs := loadWithFix(t, gfComponent(`game_files = [{from="a", to="a"}]`), fix)
+	if _, ok := idx.Fixes.Lookup(fixes.Query{SteamAppID: 77}); ok {
+		t.Error("fix must be dropped")
+	}
+	if len(errs) != 1 || !strings.Contains(errs[0].Error(), "gf-fix") || !strings.Contains(errs[0].Error(), "twice") {
+		t.Errorf("errs %v", errs)
+	}
+}
+
+func TestFixGameFilesTwoComponentsOK(t *testing.T) {
+	comps := gfComponent(`game_files = [{from="a", to="a.dll"}]`) +
+		strings.Replace(gfComponent(`game_files = [{from="b", to="b.dll"}]`), `name = "cnc"`, `name = "other"`, 1)
+	fix := strings.Replace(gfFix, `components = [{name="cnc", version="1"}]`,
+		`components = [{name="cnc", version="1"}, {name="other", version="1"}]`, 1)
+	idx, errs := loadWithFix(t, comps, fix)
+	if len(errs) != 0 {
+		t.Fatal(errs)
+	}
+	if _, ok := idx.Fixes.Lookup(fixes.Query{SteamAppID: 77}); !ok {
+		t.Error("fix missing")
+	}
+}
+
+func TestEnsureNoticeForTooNewFixes(t *testing.T) {
+	old := fixes.ClientVersion
+	t.Cleanup(func() { fixes.ClientVersion = old })
+	fixes.ClientVersion = "0.6.0"
+	pub, priv := keys(t)
+	e := newEnv(t, priv, pub)
+	ctx := context.Background()
+	if _, _, err := e.u.Ensure(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	gated := filepath.Join(e.u.Layout.IndexDir(), "fixes", "gated")
+	if err := os.MkdirAll(gated, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	body := "id = \"newer\"\nmin_windoof = \"0.7.0\"\n[match]\nexe = \"n.exe\"\n"
+	if err := os.WriteFile(filepath.Join(gated, "newer.toml"), []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	e.now = e.now.Add(time.Hour)
+	_, warn, err := e.u.Ensure(ctx, false)
+	if err != nil || !strings.Contains(warn, "need a newer windoof: newer") || strings.Contains(warn, "entries skipped") {
+		t.Fatal(warn, err)
+	}
+}

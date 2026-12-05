@@ -70,10 +70,14 @@ func (u Updater) loadCache() (*Index, string, error) {
 	if fatal != nil {
 		return nil, "", fatal
 	}
+	warn := ""
 	if len(errs) > 0 {
-		return idx, ui.MsgIndexSkipped(len(errs), errs[0]), nil
+		warn = ui.MsgIndexSkipped(len(errs), errs[0])
 	}
-	return idx, "", nil
+	if ids := idx.Fixes.TooNew(); len(ids) > 0 {
+		warn = joinWarn(warn, ui.MsgFixesNeedNewer(ids))
+	}
+	return idx, warn, nil
 }
 
 func joinWarn(a, b string) string {

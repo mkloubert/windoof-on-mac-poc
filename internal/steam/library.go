@@ -34,7 +34,15 @@ type App struct {
 	InstallDir string
 	Library    string
 	Installed  bool
+	// StateFlags is the raw StateFlags value of the manifest. 4 alone
+	// means fully installed with no update or check pending.
+	StateFlags int
+	BuildID    string
 }
+
+// FullyInstalled reports whether Steam is done with the app: it is
+// installed and Steam does not update, download or check it now.
+func (a App) FullyInstalled() bool { return a.StateFlags == 4 }
 
 // Dir returns the folder of the installed files.
 func (a App) Dir() string {
@@ -156,7 +164,15 @@ func readManifest(file, lib string) (App, error) {
 		InstallDir: str("installdir"),
 		Library:    lib,
 		Installed:  flags&4 != 0,
+		StateFlags: flags,
+		BuildID:    str("buildid"),
 	}, nil
+}
+
+// LibraryReadable reports whether the steamapps folder of lib can be read.
+func LibraryReadable(lib string) bool {
+	_, err := os.ReadDir(filepath.Join(lib, "steamapps"))
+	return err == nil
 }
 
 // Match finds apps by AppID (if query is a number) or by a case-insensitive

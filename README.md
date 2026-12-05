@@ -148,6 +148,17 @@ gfx = "wined3d"
 
 Do not put a `windoof.toml` into a game folder: Steam may remove it when it checks the game files.
 
+### Files in game folders
+
+windoof can put verified files into a Steam game folder. The first user is Red Alert 2 and Yuri's Revenge (AppID 2229850). Its fix puts the component `cnc-ddraw-ra2` (`ddraw.dll` and `ddraw.ini`) into the game folder. This needs windoof 0.7.0 or newer. For clean sound it also needs the runtime `windoof-wine-cx26.3.0-6`: `windoof upgrade steam --runtime windoof-wine-cx26.3.0-6`.
+
+- **Backup:** Steam's original file is saved in the Steam prefix under `.windoof-gamefiles/<appid>/`. It is put back when the fix no longer needs the file.
+- **Verify integrity or a game update:** Steam may remove or replace windoof's file. The next sync (`windoof steam sync`, or the automatic one) puts windoof's file back.
+- **Your own change:** a file that you changed yourself is left alone. `windoof steam list` shows a note. Delete the file to get windoof's version back with the next sync.
+- **While Steam works:** nothing happens while Steam updates or verifies the game.
+- **Symlinks:** a game folder that is a symlink is followed. A symlink at the target file, or in a sub-folder, that leads out of the game folder is refused.
+- **Fixes for a newer windoof:** a fix can need a newer windoof than yours. It is skipped with a note ("update windoof").
+
 ### Updates and removing
 
 - `windoof upgrade steam` keeps the usual backup (state and registry files). It also takes the `steam` profile again from the index. Game folders and saves are not copied. Steam Cloud keeps your cloud saves.

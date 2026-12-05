@@ -20,6 +20,7 @@ package index
 import (
 	"maps"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -76,9 +77,17 @@ type ComponentManifest struct {
 	// "x86_64/<name>.dll" (system32) or "i386/<name>.dll" (syswow64).
 	// Profile filters do not apply to these files.
 	PrefixFromRuntime []FileMap `toml:"prefix_from_runtime"`
-	Env               map[string]string
-	Overrides         []string
+	// GameFiles are copied into a game folder (for example a Steam
+	// game) and never into the prefix. From is inside the component,
+	// To is relative to the game folder. Such a component must not be
+	// default.
+	GameFiles []FileMap `toml:"game_files"`
+	Env       map[string]string
+	Overrides []string
 }
+
+// HasGameFiles reports whether the component lists game_files.
+func (c ComponentManifest) HasGameFiles() bool { return len(c.GameFiles) > 0 }
 
 // DepManifest describes one download of a dependency verb.
 type DepManifest struct {
@@ -222,6 +231,33 @@ func checkComponent(c ComponentManifest) error {
 		if err := checkFromRuntime(what, c, fm); err != nil {
 			return err
 		}
+	}
+	return checkGameFiles(what, c)
+}
+
+// checkGameFiles checks the game_files of c: plain relative paths with
+// "/" only, unique targets, and the component is not default.
+func checkGameFiles(what string, c ComponentManifest) error {
+	if c.Default && len(c.GameFiles) > 0 {
+		return ui.ErrIndexGameFilesDefault(what)
+	}
+	seen := map[string]bool{}
+	for _, fm := range c.GameFiles {
+		for _, p := range []string{fm.From, fm.To} {
+			if p == "" || strings.Contains(p, `\`) {
+				return ui.ErrIndexPath(what, p)
+			}
+			if err := checkRel(what, p); err != nil {
+				return err
+			}
+		}
+		// macOS file systems ignore case: "DDraw.dll" and "ddraw.dll"
+		// are the same file.
+		to := strings.ToLower(path.Clean(fm.To))
+		if to == "." || seen[to] {
+			return ui.ErrIndexGameFilesDup(what, fm.To)
+		}
+		seen[to] = true
 	}
 	return nil
 }
@@ -433,7 +469,34 @@ func load(dir, localFixesDir string) (idx *Index, fatal error, errs []error) {
 	db, ferrs := fixes.Load(filepath.Join(dir, "fixes"), localFixesDir)
 	idx.Fixes = db
 	errs = append(errs, ferrs...)
+	errs = append(errs, db.Drop(idx.checkFixGameFiles)...)
 	return idx, fatal, errs
+}
+
+// checkFixGameFiles checks the game_files components of a fix: each one is
+// in the index with game_files, no component is named twice, and no two
+// components place the same file (case is ignored, like on macOS).
+func (i *Index) checkFixGameFiles(e fixes.Entry) error {
+	refs := map[string]bool{}
+	targets := map[string]bool{}
+	for _, r := range e.GameFiles.Components {
+		if refs[r.String()] {
+			return ui.ErrGameFilesDupComponent(r.String())
+		}
+		refs[r.String()] = true
+		c, ok := i.Component(r.Name, r.Version)
+		if !ok || !c.HasGameFiles() {
+			return ui.ErrGameFilesRef(r.String())
+		}
+		for _, fm := range c.GameFiles {
+			to := strings.ToLower(path.Clean(fm.To))
+			if targets[to] {
+				return ui.ErrGameFileDup(fm.To)
+			}
+			targets[to] = true
+		}
+	}
+	return nil
 }
 
 // Runtime returns the runtime with the given id.

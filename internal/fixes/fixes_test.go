@@ -364,3 +364,199 @@ func TestLoadSkipsReservedID(t *testing.T) {
 		t.Errorf("errs %v count %d", errs, db.Count())
 	}
 }
+
+func gameFilesEntry(appid int, name, ver string) fixes.Entry {
+	e := fixes.Entry{ID: "g", Match: fixes.Match{SteamAppID: appid}}
+	e.GameFiles = fixes.GameFilesSpec{Components: []fixes.ComponentRef{{Name: name, Version: ver}}}
+	return e
+}
+
+func TestValidateGameFiles(t *testing.T) {
+	if err := fixes.Validate(gameFilesEntry(2229850, "cnc-ddraw-ra2", "7f9fef1-1")); err != nil {
+		t.Fatal(err)
+	}
+	noApp := gameFilesEntry(0, "cnc-ddraw-ra2", "7f9fef1-1")
+	noApp.Match.Exe = "ra2.exe"
+	if fixes.Validate(noApp) == nil {
+		t.Error("game_files without steam_appid must fail")
+	}
+	bad := [][2]string{{"../x", "1"}, {"a", ""}, {"a b", "1"}, {"", "1"}, {".", "1"}, {"a", ".."}, {"a", "1/2"}}
+	for _, b := range bad {
+		if fixes.Validate(gameFilesEntry(5, b[0], b[1])) == nil {
+			t.Errorf("%q@%q must fail", b[0], b[1])
+		}
+	}
+}
+
+func TestComponentRefRoundTrip(t *testing.T) {
+	r, ok := fixes.ParseComponentRef("a@1.2")
+	if !ok || r.String() != "a@1.2" {
+		t.Fatalf("%v %v", r, ok)
+	}
+	if _, ok := fixes.ParseComponentRef("noat"); ok {
+		t.Error("noat must not parse")
+	}
+}
+
+func TestDropRemovesIndexAndLocal(t *testing.T) {
+	dir := t.TempDir()
+	loc := t.TempDir()
+	w := func(d, n, body string) {
+		if err := os.WriteFile(filepath.Join(d, n+".toml"), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w(dir, "a", "[match]\nsteam_appid = 1\n")
+	w(loc, "b", "[match]\nsteam_appid = 2\n")
+	db, errs := fixes.Load(dir, loc)
+	if len(errs) != 0 {
+		t.Fatal(errs)
+	}
+	errs = db.Drop(func(e fixes.Entry) error { return os.ErrInvalid })
+	if len(errs) != 2 || db.Count() != 0 {
+		t.Fatalf("errs %v count %d", errs, db.Count())
+	}
+	for _, err := range errs {
+		if !strings.Contains(err.Error(), "a") && !strings.Contains(err.Error(), "b") {
+			t.Errorf("no id in %v", err)
+		}
+	}
+}
+
+func TestLocalGameFilesShapeChecked(t *testing.T) {
+	loc := t.TempDir()
+	body := "[match]\nexe = \"a.exe\"\n[game_files]\ncomponents = [{name=\"x\", version=\"1\"}]\n"
+	os.WriteFile(filepath.Join(loc, "l.toml"), []byte(body), 0o644)
+	db, errs := fixes.Load(t.TempDir(), loc)
+	if len(errs) != 1 || db.Count() != 0 {
+		t.Fatalf("errs %v count %d", errs, db.Count())
+	}
+}
+
+func TestNeedsNewer(t *testing.T) {
+	for _, c := range []struct {
+		min, client string
+		want        bool
+	}{
+		{"0.7.0", "v0.6.0", true},
+		{"0.7.0", "0.7.0", false},
+		{"0.7.0", "0.10.0", false},
+		{"0.7.0", "dev", false},
+		{"0.7.0", "", false},
+		{"1.0.0", "0.99.99", true},
+		{"0.9.0", "v0.8.0-beta.1", true},
+		{"0.9.0", "0.9.0-rc1", true},
+		{"0.9.0", "v0.9.0-beta.1", true},
+		{"0.9.0", "0.9.0+build5", false},
+		{"0.9.0", "0.9.1-rc1", false},
+		{"0.9.0", "1.0.0-beta.1+b2", false},
+		{"0.9.0", "garbage", true},
+		{"0.9.0", "0.9", true},
+		{"0.9.0", "v", true},
+		{"0.9.0", "0.9.0-", true},
+	} {
+		if got := fixes.NeedsNewer(c.min, c.client); got != c.want {
+			t.Errorf("NeedsNewer(%q, %q) = %v", c.min, c.client, got)
+		}
+	}
+}
+
+func TestValidateMinWindoof(t *testing.T) {
+	e := entry(nil, nil)
+	e.MinWindoof = "0.7.0"
+	if err := fixes.Validate(e); err != nil {
+		t.Errorf("0.7.0: %v", err)
+	}
+	for _, v := range []string{"v0.7.0", "0.7", "0.7.0-rc1", "x"} {
+		e.MinWindoof = v
+		if fixes.Validate(e) == nil {
+			t.Errorf("%q: want error", v)
+		}
+	}
+}
+
+func TestLoadGatedFixes(t *testing.T) {
+	old := fixes.ClientVersion
+	t.Cleanup(func() { fixes.ClientVersion = old })
+	idx := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(idx, "gated"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write := func(rel, body string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(idx, rel), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("a.toml", "id = \"a\"\n[match]\nexe = \"a.exe\"\n")
+	write("gated/b.toml", "id = \"b\"\nmin_windoof = \"0.7.0\"\n[match]\nexe = \"b.exe\"\n")
+	none := t.TempDir()
+
+	fixes.ClientVersion = "0.7.0"
+	db, errs := fixes.Load(idx, none)
+	if len(errs) != 0 || db.Count() != 2 {
+		t.Fatalf("errs %v count %d", errs, db.Count())
+	}
+
+	fixes.ClientVersion = "v0.6.0"
+	db, errs = fixes.Load(idx, none)
+	if len(errs) != 0 || db.Count() != 1 {
+		t.Fatalf("errs %v count %d", errs, db.Count())
+	}
+	if _, ok := db.Lookup(fixes.Query{ExeName: "b.exe"}); ok {
+		t.Error("b must be skipped")
+	}
+	if got := db.TooNew(); len(got) != 1 || got[0] != "b" {
+		t.Errorf("TooNew = %v", got)
+	}
+
+	fixes.ClientVersion = "0.7.0"
+	write("gated/c.toml", "id = \"c\"\n[match]\nexe = \"c.exe\"\n")
+	db, errs = fixes.Load(idx, none)
+	if len(errs) != 1 || db.Count() != 2 {
+		t.Fatalf("no min_windoof: errs %v count %d", errs, db.Count())
+	}
+	if _, ok := db.Lookup(fixes.Query{ExeName: "c.exe"}); ok {
+		t.Error("c must be dropped")
+	}
+
+	write("gated/c.toml", "id = \"a\"\nmin_windoof = \"0.7.0\"\n[match]\nexe = \"other.exe\"\n")
+	db, errs = fixes.Load(idx, none)
+	if len(errs) != 1 || db.Count() != 2 {
+		t.Fatalf("duplicate: errs %v count %d", errs, db.Count())
+	}
+	if _, ok := db.Lookup(fixes.Query{ExeName: "other.exe"}); ok {
+		t.Error("gated duplicate must be dropped")
+	}
+}
+
+func TestLoadGatedDuplicateHoles(t *testing.T) {
+	old := fixes.ClientVersion
+	t.Cleanup(func() { fixes.ClientVersion = old })
+	idx := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(idx, "gated"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write := func(rel, body string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(idx, rel), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// (a) plain entry too new, gated entry with the same ID
+	fixes.ClientVersion = "0.7.0"
+	write("x.toml", "id = \"x\"\nmin_windoof = \"0.8.0\"\n[match]\nexe = \"x.exe\"\n")
+	write("gated/x.toml", "id = \"x\"\nmin_windoof = \"0.7.0\"\n[match]\nexe = \"g.exe\"\n")
+	db, errs := fixes.Load(idx, t.TempDir())
+	if len(errs) != 1 || db.Count() != 0 {
+		t.Fatalf("(a) errs %v count %d", errs, db.Count())
+	}
+	// (b) two gated files with the same ID
+	os.Remove(filepath.Join(idx, "x.toml"))
+	write("gated/x.toml", "id = \"y\"\nmin_windoof = \"0.7.0\"\n[match]\nexe = \"y1.exe\"\n")
+	write("gated/z.toml", "id = \"y\"\nmin_windoof = \"0.7.0\"\n[match]\nexe = \"y2.exe\"\n")
+	db, errs = fixes.Load(idx, t.TempDir())
+	if len(errs) != 1 || db.Count() != 1 {
+		t.Fatalf("(b) errs %v count %d", errs, db.Count())
+	}
+}
