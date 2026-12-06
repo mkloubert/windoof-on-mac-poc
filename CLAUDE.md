@@ -11,6 +11,7 @@ Read these before changing behavior:
 - Spec (the authority): `docs/superpowers/specs/2026-11-28-windoof-design.md`
 - v1 plan (history and rationale): `docs/superpowers/plans/2026-11-28-windoof-v1.md`
 - User docs: `README.md`
+- Quick reference wiki: `wiki/` (a clone of the GitHub wiki `windoof-on-mac-poc.wiki.git`, git-ignored here, see "Wiki" below)
 
 If code, spec and this file disagree, the spec wins. Fix the code, or ask the user before you change the spec.
 
@@ -143,3 +144,13 @@ Not flexible without asking the user: the hard rules above, the index trust mode
 - Before you claim something is done: `gofmt -l .`, `go vet ./...` and `go test -count=1 ./...` must be clean. The darwin cross-build must compile. Every new file needs the license header, and the grep for German text must return nothing.
 - Report honestly what was only compiled and what was run, and what still needs a real Mac.
 - The user communicates in German. Answer the user in German, but write code and docs in English.
+
+## Wiki
+
+`wiki/` is the GitHub wiki of this repo (its own git repo, `git@github.com:mkloubert/windoof-on-mac-poc.wiki.git`). It is a quick reference in simple English: commands, settings, fixes, Steam, graphics, runtimes, data directory, troubleshooting, and one page per game.
+
+- **After every change, check whether the wiki needs an update.** This covers code changes (commands, flags, settings, fix fields, paths, behavior), index changes (runtimes, components, fixes) and things learned while helping the user (a game problem, its cause, its fix or workaround, settings the user must set by hand, ways to collect evidence).
+- New game knowledge goes on the game's page `Game-<Name>.md` (layout in `Games.md`). Add the game to `Home.md`, `Games.md` and `_Sidebar.md`. Each new symptom also gets a row in `Troubleshooting.md`.
+- Write only what is checked: say "not tested yet" for anything not confirmed on a real Mac.
+- Page names are file names with `-` for spaces. Links use `[text](Page-Name)`.
+- The no-git-writes rule applies to `wiki/` too. Leave changes in its working tree and tell the user which pages changed.
